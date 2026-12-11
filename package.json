@@ -17,9 +17,15 @@
   },
   "main": "bin/pixi.dev.js",
   "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node -e \"const fs=require('fs'); if(!fs.existsSync('bin/pixi.dev.js')||!fs.existsSync('bin/pixi.js')) process.exit(1); console.log('Pixi.js artifacts verified.');\"",
+    "lint": "node --check server.js",
     "test": "grunt travis --verbose"
   },
-  "dependencies": {},
+  "dependencies": {
+    "express": "^5.3.0"
+  },
   "devDependencies": {
     "grunt": "~0.4.1",
     "grunt-contrib-jshint": "~0.8",
