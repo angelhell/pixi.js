@@ -1,17 +1,59 @@
+import { Filter } from 'pixi.js';
 import { QualitySettings } from '../../core/EngineConfig';
 import { AtmosphericFogFilter } from '../../rendering/Filters/AtmosphericFogFilter';
+import { BloomGlowFilter } from '../../rendering/Filters/BloomGlowFilter';
 import { ColorGradePreset, ColorGradingFilter } from '../../rendering/Filters/ColorGradingFilter';
 import { IRenderBackend, PixiRenderer } from '../../rendering/Renderer';
 
+export interface BloomPostConfig {
+  enabled: boolean;
+  intensity: number;
+  threshold: number;
+  radius: number;
+}
+
 export class FogSystem {
+  private bloomFilter: BloomGlowFilter | null = null;
   private fogFilter: AtmosphericFogFilter | null = null;
   private gradingFilter: ColorGradingFilter | null = null;
   private fogEnabled = true;
   private density = 0.22;
   private vignette = 0.34;
   private preset: ColorGradePreset = 'twilight';
+  private bloomEnabled = true;
+  private bloomIntensity = 0.72;
+  private bloomThreshold = 0.52;
+  private bloomRadius = 4.5;
 
   constructor(private readonly renderer: IRenderBackend) {}
+
+  setBloomEnabled(enabled: boolean): void {
+    this.bloomEnabled = enabled;
+  }
+
+  isBloomEnabled(): boolean {
+    return this.bloomEnabled;
+  }
+
+  setBloomConfig(intensity: number, threshold: number, radius = this.bloomRadius): void {
+    this.bloomIntensity = Math.min(2.0, Math.max(0, intensity));
+    this.bloomThreshold = Math.min(0.98, Math.max(0.1, threshold));
+    this.bloomRadius = Math.min(12.0, Math.max(0.5, radius));
+    if (this.bloomFilter) {
+      this.bloomFilter.intensity = this.bloomIntensity;
+      this.bloomFilter.threshold = this.bloomThreshold;
+      this.bloomFilter.radius = this.bloomRadius;
+    }
+  }
+
+  getBloomConfig(): BloomPostConfig {
+    return {
+      enabled: this.bloomEnabled,
+      intensity: this.bloomIntensity,
+      threshold: this.bloomThreshold,
+      radius: this.bloomRadius,
+    };
+  }
 
   setFogEnabled(enabled: boolean): void {
     this.fogEnabled = enabled;
@@ -56,7 +98,20 @@ export class FogSystem {
     if (!(this.renderer instanceof PixiRenderer)) return;
     const worldContainer = this.renderer.getWorldContainer();
 
-    const activeFilters = [];
+    const activeFilters: Filter[] = [];
+    if (quality.enableBloom && this.bloomEnabled && this.bloomIntensity > 0.01) {
+      if (!this.bloomFilter) {
+        this.bloomFilter = new BloomGlowFilter({
+          intensity: this.bloomIntensity,
+          threshold: this.bloomThreshold,
+          radius: this.bloomRadius,
+        });
+      }
+      this.bloomFilter.intensity = this.bloomIntensity;
+      this.bloomFilter.threshold = this.bloomThreshold;
+      this.bloomFilter.radius = this.bloomRadius;
+      activeFilters.push(this.bloomFilter);
+    }
     if (quality.enableColorGrading) {
       if (!this.gradingFilter) {
         this.gradingFilter = new ColorGradingFilter(this.preset);
@@ -87,8 +142,10 @@ export class FogSystem {
     if (this.renderer instanceof PixiRenderer) {
       this.renderer.getWorldContainer().filters = [];
     }
+    this.bloomFilter?.destroy();
     this.fogFilter?.destroy();
     this.gradingFilter?.destroy();
+    this.bloomFilter = null;
     this.fogFilter = null;
     this.gradingFilter = null;
   }

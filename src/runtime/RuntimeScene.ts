@@ -127,6 +127,8 @@ export class RuntimeScene {
     fog.setFogEnabled(l.fogEnabled);
     fog.setDensity(l.fogDensity);
     fog.setColorGradePreset(l.gradingPreset);
+    fog.setBloomEnabled(l.bloomEnabled ?? true);
+    fog.setBloomConfig(l.bloomIntensity ?? 0.72, l.bloomThreshold ?? 0.52, l.bloomRadius ?? 4.5);
     fog.applyQuality(engine.getQuality());
     lighting.applyQuality(engine.getQuality());
 
@@ -245,6 +247,7 @@ export class RuntimeScene {
     const lAmbient = lighting.getAmbient();
     const lDir = lighting.getDirectionalLight();
     const lShadow = lighting.getShadowConfig();
+    const fBloom = fog.getBloomConfig();
 
     const layerVisibility: Partial<Record<RenderLayerId, boolean>> = {};
     const checkLayers: RenderLayerId[] = [
@@ -285,6 +288,10 @@ export class RuntimeScene {
         shadowLength: lShadow.length,
         shadowSoftness: lShadow.softness,
         lightFalloff: lShadow.falloff,
+        bloomEnabled: fBloom.enabled,
+        bloomIntensity: fBloom.intensity,
+        bloomThreshold: fBloom.threshold,
+        bloomRadius: fBloom.radius,
         fogEnabled: fog.isFogEnabled(),
         fogDensity: fog.getDensity(),
         gradingPreset: fog.getColorGradePreset(),

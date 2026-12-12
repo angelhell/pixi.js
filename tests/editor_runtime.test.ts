@@ -11,7 +11,7 @@ import { FogSystem } from '../src/effects/Fog/FogSystem';
 import { LightingSystem } from '../src/effects/Lighting/LightingSystem';
 import { ParticleSystem } from '../src/effects/Particles/ParticleSystem';
 import { EntityManager } from '../src/entities/EntityManager';
-import { SpriteComponent, TransformComponent } from '../src/entities/components';
+import { LightEmitterComponent, SpriteComponent, TransformComponent } from '../src/entities/components';
 import { MovementSystem } from '../src/entities/systems/MovementSystem';
 import { PhysicsSyncSystem } from '../src/entities/systems/PhysicsSyncSystem';
 import { RenderSyncSystem } from '../src/entities/systems/RenderSyncSystem';
@@ -238,5 +238,86 @@ describe('PIXI FORGE Editor & Runtime Suite', () => {
     store.history.undo();
     expect(services.lighting.getAmbient().alpha).toBeCloseTo(origAlpha, 4);
     expect(services.lighting.getShadowConfig().falloff).toBeCloseTo(initialSnap.lighting.lightFalloff, 4);
+  });
+
+  it('syncs per-light radius and falloff settings to LightingSystem and restores on undo', async () => {
+    const { store, services } = await createHeadlessStudio();
+    const lantern = store.createEntityFromTemplate('light', 320, 320);
+    const emitter = lantern.getComponent<LightEmitterComponent>('lightEmitter')!;
+    expect(emitter.falloff).toBe(1.0);
+
+    const before = {
+      ...emitter,
+    };
+    expect(before.radius).toBe(230);
+
+    emitter.radius = 410;
+    emitter.falloff = 1.85;
+    services.lighting.update(0.016, services.engine.getQuality());
+
+    const synced = services.lighting.getLights().find((l) => l.id === emitter.lightId)!;
+    expect(synced.radius).toBe(410);
+    expect(synced.falloff).toBeCloseTo(1.85, 4);
+
+    store.commitEntitySnapshotChange(
+      lantern.id,
+      'Adjust Point Light',
+      {
+        ...store.runtimeScene.exportSnapshot(services)!.entities.find((e) => e.id === lantern.id)!,
+        lightEmitter: { ...before },
+      },
+      (ent) => {
+        const l = ent.getComponent<LightEmitterComponent>('lightEmitter')!;
+        l.radius = 410;
+        l.falloff = 1.85;
+      }
+    );
+
+    store.history.undo();
+    expect(lantern.getComponent<LightEmitterComponent>('lightEmitter')!.radius).toBe(230);
+    expect(lantern.getComponent<LightEmitterComponent>('lightEmitter')!.falloff).toBe(1.0);
+  });
+
+  it('syncs bloom post-process parameters to FogSystem, serializes snapshots, and restores on undo', async () => {
+    const { store, services } = await createHeadlessStudio();
+    const initialSnap = store.runtimeScene.exportSnapshot(services)!;
+    const origBloom = services.fog.getBloomConfig();
+    expect(origBloom.enabled).toBe(true);
+    expect(origBloom.intensity).toBeGreaterThan(0);
+
+    store.previewSceneEnvironment((s) => {
+      s.lighting.bloomEnabled = true;
+      s.lighting.bloomIntensity = 1.35;
+      s.lighting.bloomThreshold = 0.36;
+      s.lighting.bloomRadius = 7.5;
+    });
+
+    expect(services.fog.getBloomConfig()).toEqual({
+      enabled: true,
+      intensity: 1.35,
+      threshold: 0.36,
+      radius: 7.5,
+    });
+
+    const editedSnap = store.runtimeScene.exportSnapshot(services)!;
+    expect(editedSnap.lighting.bloomIntensity).toBeCloseTo(1.35, 4);
+    expect(editedSnap.lighting.bloomThreshold).toBeCloseTo(0.36, 4);
+    expect(editedSnap.lighting.bloomRadius).toBeCloseTo(7.5, 4);
+
+    store.updateSceneEnvironment(
+      (s) => {
+        s.lighting.bloomIntensity = 1.35;
+        s.lighting.bloomThreshold = 0.36;
+        s.lighting.bloomRadius = 7.5;
+      },
+      'Tune Bloom Glow',
+      initialSnap
+    );
+
+    store.history.undo();
+    const restored = services.fog.getBloomConfig();
+    expect(restored.intensity).toBeCloseTo(origBloom.intensity, 4);
+    expect(restored.threshold).toBeCloseTo(origBloom.threshold, 4);
+    expect(restored.radius).toBeCloseTo(origBloom.radius, 4);
   });
 });

@@ -30,6 +30,7 @@ export class LightingEditor {
     const ambient = lighting.getAmbient();
     const dir = lighting.getDirectionalLight();
     const shadow = lighting.getShadowConfig();
+    const bloom = fog.getBloomConfig();
     const emitters = this.store.services.entities.query('lightEmitter');
 
     this.container.innerHTML = `
@@ -99,6 +100,15 @@ export class LightingEditor {
             <div class="flex items-center gap-2">
               <input type="checkbox" ${fog.isFogEnabled() ? 'checked' : ''} data-le-fogon />
               <input class="pf-input" type="number" step="0.02" min="0" max="0.65" value="${fog.getDensity().toFixed(2)}" data-le-fogdens />
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Bloom Glow</span>
+            <div class="flex items-center gap-1.5">
+              <input type="checkbox" ${bloom.enabled ? 'checked' : ''} data-le-bloomon title="Enable Bloom" />
+              <input class="pf-input" type="number" step="0.05" min="0" max="1.8" value="${bloom.intensity.toFixed(2)}" data-le-bloomint title="Bloom Intensity" />
+              <input class="pf-input" type="number" step="0.05" min="0.15" max="0.95" value="${bloom.threshold.toFixed(2)}" data-le-bloomthresh title="Bloom Threshold" />
+              <input class="pf-input" type="number" step="0.2" min="1.0" max="10.0" value="${bloom.radius.toFixed(1)}" data-le-bloomrad title="Bloom Radius" />
             </div>
           </div>
           <div class="flex items-center gap-3 text-[11px]">
@@ -222,6 +232,20 @@ export class LightingEditor {
     this.container.querySelector<HTMLInputElement>('[data-le-fogdens]')?.addEventListener('change', (ev) => {
       const val = Number((ev.target as HTMLInputElement).value);
       updateEnv((s) => { s.lighting.fogDensity = val; }, 'Fog Density');
+    });
+
+    this.container.querySelector<HTMLInputElement>('[data-le-bloomon]')?.addEventListener('change', (ev) => {
+      const val = (ev.target as HTMLInputElement).checked;
+      updateEnv((s) => { s.lighting.bloomEnabled = val; }, 'Toggle Bloom Glow');
+    });
+    bindRealtime('[data-le-bloomint]', 'Bloom Intensity', (s, el) => {
+      s.lighting.bloomIntensity = Number(el.value);
+    });
+    bindRealtime('[data-le-bloomthresh]', 'Bloom Threshold', (s, el) => {
+      s.lighting.bloomThreshold = Number(el.value);
+    });
+    bindRealtime('[data-le-bloomrad]', 'Bloom Radius', (s, el) => {
+      s.lighting.bloomRadius = Number(el.value);
     });
 
     this.container.querySelector<HTMLInputElement>('[data-le-ff]')?.addEventListener('change', (ev) => {

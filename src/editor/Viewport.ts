@@ -1,5 +1,6 @@
 import {
   DepthComponent,
+  LightEmitterComponent,
   SpriteComponent,
   TransformComponent,
 } from '../entities/components';
@@ -7,7 +8,7 @@ import { Entity } from '../entities/Entity';
 import { serializeEntity, SerializedEntity } from '../world/SceneSerializer';
 import { EditorStore, EditorTool, ViewportDisplayMode } from './EditorStore';
 
-type GizmoHandle = 'none' | 'move-xy' | 'move-x' | 'move-y' | 'rotate' | 'scale';
+type GizmoHandle = 'none' | 'move-xy' | 'move-x' | 'move-y' | 'rotate' | 'scale' | 'light-radius';
 
 export class Viewport {
   private root: HTMLElement | null = null;
@@ -472,6 +473,16 @@ export class Viewport {
           const nextS = Math.max(0.2, Math.min(4, Number((initTr.scaleX + distDelta).toFixed(2))));
           tr.scaleX = nextS;
           tr.scaleY = nextS;
+        } else if (this.gizmoDragging === 'light-radius') {
+          const light = ent.getComponent<LightEmitterComponent>('lightEmitter');
+          if (light) {
+            const wt = this.store.services.entities.getWorldTransform(ent);
+            const lp = world.coordinates.worldToScreen(wt.x, wt.y + light.offsetY, world.camera, wt.z);
+            const globalFalloff = Math.max(0.4, this.store.services.lighting.getShadowConfig().falloff);
+            const rawRadius = Math.hypot(sx - lp.x, sy - lp.y) / Math.max(0.1, world.camera.zoom * globalFalloff);
+            const snapped = this.store.isSnapEnabled() ? Math.round(rawRadius / 5) * 5 : Math.round(rawRadius);
+            light.radius = Math.max(20, Math.min(600, snapped));
+          }
         }
         this.store.services.renderSync.sync();
         this.store.services.physicsSync.syncBodiesFromEntities();
@@ -488,7 +499,19 @@ export class Viewport {
         this.openContextMenu(ev.clientX, ev.clientY, ev.clientX - rect.left, ev.clientY - rect.top);
       }
 
-      if (this.gizmoDragging !== 'none' && this.dragInitialEntity) {
+      if (this.gizmoDragging === 'light-radius' && this.dragInitialEntity) {
+        const ent = this.store.getSelectedEntity();
+        const light = ent?.getComponent<LightEmitterComponent>('lightEmitter');
+        const initLight = this.dragInitialEntity.lightEmitter;
+        if (ent && light && initLight && light.radius !== initLight.radius) {
+          const nextRadius = light.radius;
+          const before = this.dragInitialEntity;
+          this.store.commitEntitySnapshotChange(ent.id, `Resize ${ent.name} Light Radius`, before, (target) => {
+            const l = target.getComponent<LightEmitterComponent>('lightEmitter');
+            if (l) l.radius = nextRadius;
+          });
+        }
+      } else if (this.gizmoDragging !== 'none' && this.dragInitialEntity) {
         const ent = this.store.getSelectedEntity();
         const tr = ent?.getComponent<TransformComponent>('transform');
         const initTr = this.dragInitialEntity.transform;
@@ -602,6 +625,17 @@ export class Viewport {
     const wt = this.store.services.entities.getWorldTransform(entity);
     const world = this.store.services.world;
     const p = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
+
+    const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
+    if (light && light.enabled) {
+      const lp = world.coordinates.worldToScreen(wt.x, wt.y + light.offsetY, world.camera, wt.z);
+      const globalFalloff = this.store.services.lighting.getShadowConfig().falloff;
+      const lr = light.radius * world.camera.zoom * globalFalloff;
+      if (Math.hypot(sx - (lp.x + lr), sy - lp.y) <= 10) {
+        return 'light-radius';
+      }
+    }
+
     const tool: EditorTool = this.store.getTool();
 
     if (tool === 'move') {
@@ -846,6 +880,58 @@ export class Viewport {
       ctx.moveTo(p.x - 14, p.y + depth.offset * world.camera.zoom);
       ctx.lineTo(p.x + 14, p.y + depth.offset * world.camera.zoom);
       ctx.stroke();
+    }
+
+    const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
+    if (light && light.enabled) {
+      const lp = world.coordinates.worldToScreen(wt.x, wt.y + light.offsetY, world.camera, wt.z);
+      const globalFalloff = this.store.services.lighting.getShadowConfig().falloff;
+      const lr = light.radius * world.camera.zoom * globalFalloff;
+      const localFalloff = light.falloff ?? 1.0;
+      const coreRatio = Math.max(0.2, Math.min(0.85, 1 / (0.65 + localFalloff * 0.65)));
+
+      // Outer radius ring
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.48)';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(lp.x, lp.y, lr, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner falloff attenuation guide
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.25)';
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.arc(lp.x, lp.y, lr * coreRatio, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Emitter center marker + interactive radius handle
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(lp.x, lp.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (!entity.locked) {
+        const hx = lp.x + lr;
+        const hy = lp.y;
+        ctx.fillStyle =
+          this.hoveredHandle === 'light-radius' || this.gizmoDragging === 'light-radius'
+            ? '#fef08a'
+            : '#f59e0b';
+        ctx.fillRect(hx - 4.5, hy - 4.5, 9, 9);
+        ctx.strokeStyle = '#0d0f13';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hx - 4.5, hy - 4.5, 9, 9);
+
+        if (this.gizmoDragging === 'light-radius' || this.hoveredHandle === 'light-radius') {
+          ctx.font = '10px JetBrains Mono, monospace';
+          ctx.fillStyle = 'rgba(13, 15, 19, 0.88)';
+          ctx.fillRect(hx + 8, hy - 10, 74, 16);
+          ctx.fillStyle = '#fde68a';
+          ctx.fillText(`R:${Math.round(light.radius)}px`, hx + 12, hy + 2);
+        }
+      }
     }
 
     if (entity.locked) {

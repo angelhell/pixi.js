@@ -254,16 +254,37 @@ export class Inspector {
                   <span class="pf-field-label">Color / On</span>
                   <div class="flex items-center gap-2">
                     <input type="color" class="h-6 w-10 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer" value="${numToHex(light.color)}" data-ins="lcol" />
-                    <label class="flex items-center gap-1.5 text-[11px]">
+                    <label class="flex items-center gap-1.5 text-[11px] cursor-pointer">
                       <input type="checkbox" ${light.enabled ? 'checked' : ''} data-ins="lon" /> Enabled
                     </label>
                   </div>
                 </div>
                 <div class="pf-field-row">
-                  <span class="pf-field-label">Radius / Int</span>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <input class="pf-input" type="number" step="10" min="20" max="600" value="${light.radius}" data-ins="lrad" />
-                    <input class="pf-input" type="number" step="0.05" min="0" max="1" value="${light.intensity}" data-ins="lint" />
+                  <span class="pf-field-label">Radius</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-amber-400 cursor-pointer" type="range" step="5" min="20" max="600" value="${light.radius}" data-ins="lrad" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="lrad">${Math.round(light.radius)}px</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Falloff</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-amber-400 cursor-pointer" type="range" step="0.05" min="0.25" max="2.5" value="${(light.falloff ?? 1).toFixed(2)}" data-ins="lfalloff" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="lfalloff">${(light.falloff ?? 1).toFixed(2)}</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Intensity</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-amber-400 cursor-pointer" type="range" step="0.02" min="0" max="1" value="${light.intensity.toFixed(2)}" data-ins="lint" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="lint">${light.intensity.toFixed(2)}</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Y Offset</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-amber-400 cursor-pointer" type="range" step="2" min="-160" max="60" value="${light.offsetY}" data-ins="loffy" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="loffy">${Math.round(light.offsetY)}px</span>
                   </div>
                 </div>
                 <div class="pf-field-row">
@@ -358,6 +379,7 @@ export class Inspector {
     const ambient = lighting.getAmbient();
     const dir = lighting.getDirectionalLight();
     const shadow = lighting.getShadowConfig();
+    const bloom = fog.getBloomConfig();
     const dirDeg = Math.round((dir.angleRad * 180) / Math.PI);
     const activePreset = fog.getColorGradePreset();
 
@@ -450,6 +472,32 @@ export class Inspector {
                 .map((p) => `<option value="${p}" ${activePreset === p ? 'selected' : ''}>${p}</option>`)
                 .join('')}
             </select>
+          </div>
+          <div class="pt-1 mt-1 border-t border-[var(--pf-border)]/70">
+            <label class="flex items-center gap-1.5 text-[11px] py-1 cursor-pointer">
+              <input type="checkbox" ${bloom.enabled ? 'checked' : ''} data-sc-bloom-on /> Bloom Glow Post-Process
+            </label>
+            <div class="pf-field-row">
+              <span class="pf-field-label">Bloom Intensity</span>
+              <div class="flex items-center gap-2 min-w-0">
+                <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0" max="1.8" step="0.02" value="${bloom.intensity.toFixed(2)}" data-sc-bloomint />
+                <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-bloomint-val>${bloom.intensity.toFixed(2)}</span>
+              </div>
+            </div>
+            <div class="pf-field-row">
+              <span class="pf-field-label">Bloom Threshold</span>
+              <div class="flex items-center gap-2 min-w-0">
+                <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0.15" max="0.95" step="0.02" value="${bloom.threshold.toFixed(2)}" data-sc-bloomthresh />
+                <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-bloomthresh-val>${bloom.threshold.toFixed(2)}</span>
+              </div>
+            </div>
+            <div class="pf-field-row">
+              <span class="pf-field-label">Bloom Radius</span>
+              <div class="flex items-center gap-2 min-w-0">
+                <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="1.0" max="10.0" step="0.2" value="${bloom.radius.toFixed(1)}" data-sc-bloomrad />
+                <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-bloomrad-val>${bloom.radius.toFixed(1)}</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -660,6 +708,40 @@ export class Inspector {
       }, 'Color Grading Preset');
     });
 
+    this.root.querySelector<HTMLInputElement>('[data-sc-bloom-on]')?.addEventListener('change', (ev) => {
+      const checked = (ev.target as HTMLInputElement).checked;
+      this.store.updateSceneEnvironment((s) => {
+        s.lighting.bloomEnabled = checked;
+      }, 'Toggle Bloom Glow');
+    });
+    bindRealtime(
+      '[data-sc-bloomint]',
+      'Bloom Intensity',
+      (s, el) => {
+        s.lighting.bloomIntensity = Number(el.value);
+      },
+      '[data-sc-bloomint-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+    bindRealtime(
+      '[data-sc-bloomthresh]',
+      'Bloom Threshold',
+      (s, el) => {
+        s.lighting.bloomThreshold = Number(el.value);
+      },
+      '[data-sc-bloomthresh-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+    bindRealtime(
+      '[data-sc-bloomrad]',
+      'Bloom Radius',
+      (s, el) => {
+        s.lighting.bloomRadius = Number(el.value);
+      },
+      '[data-sc-bloomrad-val]',
+      (el) => Number(el.value).toFixed(1)
+    );
+
     this.root.querySelector<HTMLSelectElement>('[data-sc-proj]')?.addEventListener('change', (ev) => {
       const mode = (ev.target as HTMLSelectElement).value as 'topdown-25d' | 'isometric';
       this.store.updateSceneEnvironment((s) => {
@@ -752,10 +834,13 @@ export class Inspector {
     const bindEntityLightRealtime = (
       selector: string,
       label: string,
-      applyLight: (l: LightEmitterComponent, el: HTMLInputElement) => void
+      applyLight: (l: LightEmitterComponent, el: HTMLInputElement) => void,
+      readoutSelector?: string,
+      formatReadout?: (el: HTMLInputElement) => string
     ): void => {
       const el = this.root?.querySelector<HTMLInputElement>(selector);
       if (!el) return;
+      const readout = readoutSelector ? this.root?.querySelector<HTMLElement>(readoutSelector) : null;
       let startSnap: ReturnType<typeof serializeEntity> | null = null;
       const begin = (): void => {
         if (!startSnap) startSnap = serializeEntity(entity);
@@ -764,10 +849,12 @@ export class Inspector {
       el.addEventListener('focus', begin);
       el.addEventListener('input', () => {
         begin();
+        if (readout && formatReadout) readout.textContent = formatReadout(el);
         const l = entity.getComponent<LightEmitterComponent>('lightEmitter');
         if (l) applyLight(l, el);
       });
       el.addEventListener('change', () => {
+        if (readout && formatReadout) readout.textContent = formatReadout(el);
         const before = startSnap ?? serializeEntity(entity);
         startSnap = null;
         this.store.commitEntitySnapshotChange(entity.id, label, before, (e) => {
@@ -781,12 +868,42 @@ export class Inspector {
       l.color = hexToNum(el.value);
     });
     bindVal('[data-ins="lon"]', 'change', (el) => commit(`Light Toggle`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.enabled = (el as HTMLInputElement).checked; }));
-    bindEntityLightRealtime('[data-ins="lrad"]', 'Light Radius', (l, el) => {
-      l.radius = Number(el.value);
-    });
-    bindEntityLightRealtime('[data-ins="lint"]', 'Light Intensity', (l, el) => {
-      l.intensity = Number(el.value);
-    });
+    bindEntityLightRealtime(
+      '[data-ins="lrad"]',
+      'Light Radius',
+      (l, el) => {
+        l.radius = Number(el.value);
+      },
+      '[data-ins-val="lrad"]',
+      (el) => `${Math.round(Number(el.value))}px`
+    );
+    bindEntityLightRealtime(
+      '[data-ins="lfalloff"]',
+      'Light Falloff',
+      (l, el) => {
+        l.falloff = Number(el.value);
+      },
+      '[data-ins-val="lfalloff"]',
+      (el) => Number(el.value).toFixed(2)
+    );
+    bindEntityLightRealtime(
+      '[data-ins="lint"]',
+      'Light Intensity',
+      (l, el) => {
+        l.intensity = Number(el.value);
+      },
+      '[data-ins-val="lint"]',
+      (el) => Number(el.value).toFixed(2)
+    );
+    bindEntityLightRealtime(
+      '[data-ins="loffy"]',
+      'Light Y Offset',
+      (l, el) => {
+        l.offsetY = Number(el.value);
+      },
+      '[data-ins-val="loffy"]',
+      (el) => `${Math.round(Number(el.value))}px`
+    );
     bindVal('[data-ins="lfspd"]', 'change', (el) => commit(`Light Flicker Speed`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.flickerSpeed = Number(el.value); }));
     bindVal('[data-ins="lfamt"]', 'change', (el) => commit(`Light Flicker Amount`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.flickerAmount = Number(el.value); }));
 

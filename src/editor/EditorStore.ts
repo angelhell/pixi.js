@@ -509,6 +509,10 @@ export class EditorStore {
         shadowLength: 1.0,
         shadowSoftness: 0.5,
         lightFalloff: 1.0,
+        bloomEnabled: true,
+        bloomIntensity: 0.72,
+        bloomThreshold: 0.52,
+        bloomRadius: 4.5,
         fogEnabled: true,
         fogDensity: 0.18,
         gradingPreset: projectionMode === 'isometric' ? 'golden' : 'twilight',
@@ -951,6 +955,8 @@ export class EditorStore {
     this.services.fog.setFogEnabled(l.fogEnabled);
     this.services.fog.setDensity(l.fogDensity);
     this.services.fog.setColorGradePreset(l.gradingPreset as ColorGradePreset);
+    this.services.fog.setBloomEnabled(l.bloomEnabled ?? true);
+    this.services.fog.setBloomConfig(l.bloomIntensity ?? 0.72, l.bloomThreshold ?? 0.52, l.bloomRadius ?? 4.5);
     this.services.fog.applyQuality(this.services.engine.getQuality());
     this.services.lighting.applyQuality(this.services.engine.getQuality());
 
@@ -1057,6 +1063,10 @@ export function applyAtmospherePresetToScene(s: SerializedScene, preset: ColorGr
       shadowOpacity: 0.44,
       shadowSoftness: 0.55,
       lightFalloff: 1.0,
+      bloomEnabled: true,
+      bloomIntensity: 0.78,
+      bloomThreshold: 0.48,
+      bloomRadius: 4.5,
       fogEnabled: true,
       fogDensity: 0.2,
       gradingPreset: 'twilight',
@@ -1076,6 +1086,10 @@ export function applyAtmospherePresetToScene(s: SerializedScene, preset: ColorGr
       shadowOpacity: 0.46,
       shadowSoftness: 0.35,
       lightFalloff: 1.15,
+      bloomEnabled: true,
+      bloomIntensity: 0.68,
+      bloomThreshold: 0.54,
+      bloomRadius: 4.2,
       fogEnabled: true,
       fogDensity: 0.14,
       gradingPreset: 'golden',
@@ -1095,6 +1109,10 @@ export function applyAtmospherePresetToScene(s: SerializedScene, preset: ColorGr
       shadowOpacity: 0.52,
       shadowSoftness: 0.78,
       lightFalloff: 0.85,
+      bloomEnabled: true,
+      bloomIntensity: 0.55,
+      bloomThreshold: 0.60,
+      bloomRadius: 5.0,
       fogEnabled: true,
       fogDensity: 0.32,
       gradingPreset: 'storm',
@@ -1114,6 +1132,10 @@ export function applyAtmospherePresetToScene(s: SerializedScene, preset: ColorGr
       shadowOpacity: 0.34,
       shadowSoftness: 0.25,
       lightFalloff: 1.05,
+      bloomEnabled: true,
+      bloomIntensity: 0.45,
+      bloomThreshold: 0.64,
+      bloomRadius: 3.6,
       fogEnabled: false,
       fogDensity: 0.08,
       gradingPreset: 'clear',

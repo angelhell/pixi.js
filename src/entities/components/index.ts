@@ -95,6 +95,7 @@ export interface LightEmitterComponent extends BaseComponent {
   offsetY: number;
   flickerSpeed: number;
   flickerAmount: number;
+  falloff: number;
   enabled: boolean;
 }
 
@@ -189,6 +190,7 @@ export function createLightEmitter(
     offsetY: options.offsetY ?? -24,
     flickerSpeed: options.flickerSpeed ?? 5,
     flickerAmount: options.flickerAmount ?? 0.14,
+    falloff: options.falloff ?? 1.0,
     enabled: options.enabled ?? true,
   };
 }

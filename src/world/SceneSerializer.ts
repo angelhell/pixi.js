@@ -76,6 +76,7 @@ export interface SerializedLightEmitter {
   offsetY: number;
   flickerSpeed: number;
   flickerAmount: number;
+  falloff?: number;
   enabled: boolean;
 }
 
@@ -143,6 +144,10 @@ export interface SerializedSceneLighting {
   lightFalloff: number;
   fogEnabled: boolean;
   fogDensity: number;
+  bloomEnabled?: boolean;
+  bloomIntensity?: number;
+  bloomThreshold?: number;
+  bloomRadius?: number;
   gradingPreset: ColorGradePreset;
   firefliesEnabled: boolean;
   dustEnabled: boolean;
@@ -306,6 +311,7 @@ export function serializeEntity(entity: Entity): SerializedEntity {
           offsetY: light.offsetY,
           flickerSpeed: light.flickerSpeed,
           flickerAmount: light.flickerAmount,
+          falloff: light.falloff,
           enabled: light.enabled,
         }
       : undefined,

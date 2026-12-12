@@ -2,7 +2,6 @@ import { Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { QualitySettings } from '../../core/EngineConfig';
 import { EntityManager } from '../../entities/EntityManager';
 import { LightEmitterComponent } from '../../entities/components';
-import { BloomGlowFilter } from '../../rendering/Filters/BloomGlowFilter';
 import { IRenderBackend } from '../../rendering/Renderer';
 import { CoordinateSystem } from '../../world/CoordinateSystem';
 
@@ -16,6 +15,7 @@ export interface RadialLightConfig {
   intensity: number;
   flickerSpeed?: number;
   flickerAmount?: number;
+  falloff?: number;
   enabled?: boolean;
 }
 
@@ -24,8 +24,7 @@ export class LightingSystem {
   private lightSprites = new Map<string, Sprite>();
   private ambientOverlay: Graphics | null = null;
   private lightBeamLayer: Container | null = null;
-  private radialTexture: Texture | null = null;
-  private bloomFilter: BloomGlowFilter | null = null;
+  private radialTextures = new Map<number, Texture>();
 
   private ambientColor = 0x091022;
   private ambientAlpha = 0.34;
@@ -127,15 +126,7 @@ export class LightingSystem {
     const shadowsLayer = this.renderer.getLayer('shadows');
     shadowsLayer.visible = quality.enableSoftShadows;
     lightingLayer.visible = this.enabled && quality.enableDynamicLighting;
-
-    if (quality.enableBloom && quality.enableDynamicLighting) {
-      if (!this.bloomFilter) {
-        this.bloomFilter = new BloomGlowFilter(5, 2);
-      }
-      lightingLayer.filters = [this.bloomFilter];
-    } else {
-      lightingLayer.filters = [];
-    }
+    lightingLayer.filters = [];
   }
 
   update(dt: number, quality: QualitySettings): void {
@@ -146,12 +137,12 @@ export class LightingSystem {
     this.ensureAmbientOverlay();
 
     const lightingLayer = this.renderer.getLayer('lighting');
-    const radialTex = this.ensureRadialTexture();
     const seen = new Set<string>();
 
     for (const light of this.lights.values()) {
       if (light.enabled === false) continue;
       seen.add(light.id);
+      const radialTex = this.ensureRadialTexture(light.falloff ?? 1.0);
 
       let spr = this.lightSprites.get(light.id);
       if (!spr || spr.destroyed) {
@@ -161,6 +152,8 @@ export class LightingSystem {
         spr.blendMode = 'add';
         lightingLayer.addChild(spr);
         this.lightSprites.set(light.id, spr);
+      } else if (spr.texture !== radialTex) {
+        spr.texture = radialTex;
       }
 
       const flickerSpeed = light.flickerSpeed ?? 0;
@@ -207,6 +200,7 @@ export class LightingSystem {
         intensity: emitter.intensity,
         flickerSpeed: emitter.flickerSpeed,
         flickerAmount: emitter.flickerAmount,
+        falloff: emitter.falloff ?? 1.0,
         enabled: emitter.enabled && entity.visible,
       });
     }
@@ -284,8 +278,10 @@ export class LightingSystem {
     }
   }
 
-  private ensureRadialTexture(): Texture {
-    if (this.radialTexture) return this.radialTexture;
+  private ensureRadialTexture(falloff = 1.0): Texture {
+    const bucket = Math.round(Math.min(2.5, Math.max(0.25, falloff)) * 10) / 10;
+    const cached = this.radialTextures.get(bucket);
+    if (cached) return cached;
 
     if (typeof document !== 'undefined') {
       const size = 256;
@@ -302,20 +298,23 @@ export class LightingSystem {
           size / 2,
           size / 2
         );
-        grad.addColorStop(0, 'rgba(255,255,255,1)');
-        grad.addColorStop(0.28, 'rgba(255,255,255,0.62)');
-        grad.addColorStop(0.65, 'rgba(255,255,255,0.16)');
-        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        const exponent = 1.45 * bucket;
+        const stops = [0, 0.14, 0.28, 0.45, 0.62, 0.78, 0.9, 1];
+        for (const t of stops) {
+          const alpha = t >= 1 ? 0 : Math.pow(1 - t, exponent);
+          grad.addColorStop(t, `rgba(255,255,255,${alpha.toFixed(4)})`);
+        }
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, size, size);
       }
-      this.radialTexture = Texture.from(canvas);
-      this.radialTexture.label = 'procedural-radial-light';
-      return this.radialTexture;
+      const tex = Texture.from(canvas);
+      tex.label = `procedural-radial-light-${bucket}`;
+      this.radialTextures.set(bucket, tex);
+      return tex;
     }
 
-    this.radialTexture = Texture.WHITE;
-    return this.radialTexture;
+    this.radialTextures.set(bucket, Texture.WHITE);
+    return Texture.WHITE;
   }
 
   clear(): void {
