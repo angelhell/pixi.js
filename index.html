@@ -1,182 +1,20 @@
-<!DOCTYPE HTML>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
+  <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pixi.js - Examples &amp; Docs</title>
-  <style>
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      height: 100%;
-      background-color: #111111;
-      color: #eeeeee;
-      font-family: Arial, Helvetica, sans-serif;
-    }
-    .layout {
-      display: flex;
-      height: 100vh;
-      width: 100vw;
-      overflow: hidden;
-    }
-    .sidebar {
-      width: 260px;
-      min-width: 220px;
-      background-color: #1a1a1a;
-      border-right: 1px solid #333333;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    .header {
-      padding: 14px 16px;
-      border-bottom: 1px solid #333333;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .header img {
-      height: 28px;
-      width: auto;
-    }
-    .header span {
-      font-size: 13px;
-      color: #aaaaaa;
-    }
-    .nav {
-      flex: 1;
-      overflow-y: auto;
-      padding: 8px 0;
-    }
-    .nav-section {
-      padding: 8px 16px 4px;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: #888888;
-    }
-    .nav a {
-      display: block;
-      padding: 7px 16px;
-      color: #cccccc;
-      text-decoration: none;
-      font-size: 13px;
-      border-left: 3px solid transparent;
-    }
-    .nav a:hover {
-      background-color: #262626;
-      color: #ffffff;
-    }
-    .nav a.active {
-      background-color: #2a2a2a;
-      color: #ffffff;
-      border-left-color: #e91e63;
-      font-weight: bold;
-    }
-    .main {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      background-color: #000000;
-      min-width: 0;
-    }
-    .topbar {
-      height: 40px;
-      background-color: #161616;
-      border-bottom: 1px solid #333333;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 14px;
-      font-size: 13px;
-    }
-    .topbar a {
-      color: #8bc5ff;
-      text-decoration: none;
-    }
-    .topbar a:hover {
-      text-decoration: underline;
-    }
-    iframe {
-      flex: 1;
-      width: 100%;
-      height: 100%;
-      border: none;
-      background-color: #000000;
-    }
-  </style>
+  <title>Pixi 2.5D Engine</title>
+  <meta name="description" content="Reusable modular 2.5D game engine built on PixiJS v8, TypeScript, Matter.js, GSAP, and Howler.js featuring depth sorting, dynamic lighting, shaders, and developer inspection tools." />
+  <meta property="og:title" content="Pixi 2.5D Engine" />
+  <meta property="og:description" content="Reusable modular 2.5D game engine built on PixiJS v8, TypeScript, Matter.js, GSAP, and Howler.js." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 </head>
 <body>
-  <div class="layout">
-    <aside class="sidebar">
-      <div class="header">
-        <img src="logo_small.png" alt="pixi.js" />
-        <span>v2.2.7</span>
-      </div>
-      <nav class="nav" id="nav">
-        <div class="nav-section">Examples</div>
-        <a href="examples/example%201%20-%20Basics/index.html" class="active">1 - Basics</a>
-        <a href="examples/example%202%20-%20SpriteSheet/index.html">2 - SpriteSheet</a>
-        <a href="examples/example%203%20-%20MovieClip/index.html">3 - MovieClip</a>
-        <a href="examples/example%204%20-%20Balls/index.html">4 - Balls</a>
-        <a href="examples/example%205%20-%20Morph/index.html">5 - Morph</a>
-        <a href="examples/example%206%20-%20Interactivity/index.html">6 - Interactivity</a>
-        <a href="examples/example%207%20-%20Transparent%20Background/index.html">7 - Transparent Background</a>
-        <a href="examples/example%208%20-%20Dragging/index.html">8 - Dragging</a>
-        <a href="examples/example%209%20-%20Tiling%20Texture/index.html">9 - Tiling Texture</a>
-        <a href="examples/example%2010%20-%20Text/index.html">10 - Text</a>
-        <a href="examples/example%2011%20-%20RenderTexture/index.html">11 - RenderTexture</a>
-        <a href="examples/example%2012%20-%20Spine/index.html">12 - Spine</a>
-        <a href="examples/example%2013%20-%20Graphics/index.html">13 - Graphics</a>
-        <a href="examples/example%2014%20-%20Masking/index.html">14 - Masking</a>
-        <a href="examples/example%2015%20-%20Filters/index.html">15 - Filters</a>
-        <a href="examples/example%2016%20-%20BlendModes/index.html">16 - BlendModes</a>
-        <a href="examples/example%2017%20-%20Tinting/index.html">17 - Tinting</a>
-        <a href="examples/example%2018%20-%20Batch/index.html">18 - Batch</a>
-        <a href="examples/example%2019%20-%20CacheAsBitmap/index.html">19 - CacheAsBitmap</a>
-        <a href="examples/example%2020%20-%20Strip/index.html">20 - Strip</a>
-        <a href="examples/example%2021%20-%20Complex%20Graphics/index.html">21 - Complex Graphics</a>
-        <a href="examples/example%2022%20-%20Complex%20Masking/index.html">22 - Complex Masking</a>
-        <a href="examples/example%2023%20-%20Texture%20Swap/index.html">23 - Texture Swap</a>
-        <a href="examples/example%2024%20-%20Box2D%20Integration/index.html">24 - Box2D Integration</a>
-        <a href="examples/example%2025%20-%20Video/index.html">25 - Video</a>
-        <div class="nav-section">Other</div>
-        <a href="examples/test/index.html">Source Test (src/pixi)</a>
-        <a href="trim/index.html">Trim Test</a>
-        <a href="docs/index.html">API Docs</a>
-      </nav>
-    </aside>
-    <main class="main">
-      <div class="topbar">
-        <span id="current-title">1 - Basics</span>
-        <a id="direct-link" href="examples/example%201%20-%20Basics/index.html">Open Standalone</a>
-      </div>
-      <iframe id="viewer" src="examples/example%201%20-%20Basics/index.html" title="Pixi.js Example Viewer"></iframe>
-    </main>
+  <div id="app" class="relative w-full h-full overflow-hidden bg-slate-950 select-none">
+    <div id="engine-viewport" class="w-full h-full"></div>
   </div>
-  <script>
-    (function () {
-      var nav = document.getElementById('nav');
-      var viewer = document.getElementById('viewer');
-      var titleEl = document.getElementById('current-title');
-      var directLink = document.getElementById('direct-link');
-      var links = nav.querySelectorAll('a');
-
-      for (var i = 0; i < links.length; i++) {
-        links[i].addEventListener('click', function (e) {
-          e.preventDefault();
-          for (var j = 0; j < links.length; j++) {
-            links[j].classList.remove('active');
-          }
-          this.classList.add('active');
-          var href = this.getAttribute('href');
-          viewer.src = href;
-          titleEl.textContent = this.textContent;
-          directLink.setAttribute('href', href);
-        });
-      }
-    })();
-  </script>
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

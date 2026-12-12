@@ -1,0 +1,5 @@
+{
+  "name": "Pixi 2.5D Engine",
+  "description": "Reusable modular 2.5D game engine built on PixiJS v8, TypeScript, Matter.js, GSAP, and Howler.js featuring depth sorting, dynamic lighting, shaders, and developer inspection tools.",
+  "requestFramePermissions": []
+}

@@ -1,190 +1,187 @@
-Pixi Renderer 
-=============
+# Pixi 2.5D — Reusable Game Engine
 
-![pixi.js logo](http://www.goodboydigital.com/pixijs/logo_small.png) 
+A modular, extensible **2.5D game engine** built on **PixiJS v8**, **TypeScript**, **Vite**, **Matter.js**, **GSAP**, **Howler.js**, and **Vitest**.
 
-### Like what we do? ###
+> **Architecture & Migration Docs:** See [`SOURCE_ANALYSIS.md`](./SOURCE_ANALYSIS.md), [`MIGRATION_PLAN.md`](./MIGRATION_PLAN.md), [`ENGINE_ARCHITECTURE.md`](./ENGINE_ARCHITECTURE.md), and [`ENGINE_API.md`](./ENGINE_API.md) for the full technical design, legacy PixiJS v2.2.7 analysis, and subsystem API reference.
 
-[Support us via Gratipay](<https://gratipay.com/GoodBoyDigital/>)
+---
 
+## Visual Showcase & Video Preview
 
-#### *** IMPORTANT - V2 API CHANGES *** ####
+### Animated Showcase Preview (GIF & MP4)
 
-A heads up for anyone updating their version of pixi.js to version 2, as we have changed a couple of bits that you need to be aware of. Fortunately, there are only two changes, and both are small.
+![Pixi 2.5D Showcase Preview](./docs/media/pixi25d_showcase.gif)
 
-1: Creating a renderer now accepts an options parameter that you can add specific settings to:
-``` 
-// an optional object that contains the settings for the renderer
-var options = {
-    view:myCanvas,
-    resolution:1
-};
+- **MP4 Video Walkthrough:** [`docs/media/pixi25d_showcase.mp4`](./docs/media/pixi25d_showcase.mp4) *(1280×720 H.264 walkthrough across Elderwood 2.5D, Sanctum Isometric, and the Engine Inspector overlay)*
+- **Live Browser Recording:** Open the in-app **Engine Inspector (`F3`)** and click **Capture PNG** or **Record WebM** under **Map & State Tools** to export live screenshots and 60 FPS WebM gameplay clips directly from the WebGL canvas.
 
-var renderer = new PIXI.WebGLRenderer(800, 600, options) 
+### Scene & Tooling Screenshots
+
+#### 1. Elderwood Ruin — Top-Down 2.5D Scene
+Twilight woodland settlement showcasing multi-layer parallax ridges, Y-sorted trees/pillars/hero, flickering radial lantern lights, rune shrines, pooled fireflies, soft contact shadows, and custom GLSL atmospheric fog.
+
+![Elderwood Ruin 2.5D Showcase](./docs/media/elderwood_showcase.jpg)
+
+#### 2. Sanctum Courtyard — 2:1 Isometric 2.5D Scene
+Extruded 2:1 isometric stone and moss tiles projected via `CoordinateSystem.worldToIso()`, complete with golden-hour color grading, directional light shafts, and GSAP crossfade scene transitions.
+
+![Sanctum Courtyard Isometric Showcase](./docs/media/sanctum_iso_showcase.jpg)
+
+#### 3. Modular Engine Inspector & Collision Visualizer (`F3`)
+Dockable right-hand developer drawer with live metrics (`FPS`, `Frame Time`, `Draw Calls`, `Active Sprites`, `Textures`, `Particles`), `SceneInspector`, `AssetBrowser`, `AnimationInspector`, quality/weather switches, Tiled JSON export/import, IndexedDB save slots, and live `CollisionVisualizer` overlays.
+
+![Engine Inspector & Collision Visualizer](./docs/media/inspector_showcase.jpg)
+
+---
+
+## Full Engine Architecture Explanation
+
+Pixi 2.5D separates **simulation**, **rendering**, **world math**, and **gameplay systems** so game logic never depends directly on PixiJS display objects or browser globals.
+
+```text
++-------------------------------------------------------------------+
+|                         Engine (src/core)                         |
+|  EngineLoop (Fixed 60Hz sim + Variable render) · EventBus         |
+|  SystemRegistry (priority-ordered init / fixedUpdate / update)    |
++---------------------------------+---------------------------------+
+                                  |
+        +-------------------------+-------------------------+
+        v                         v                         v
++---------------+       +-------------------+       +---------------+
+|  Gameplay ECS |       | 2.5D World/Camera |       |   Rendering   |
+|  src/entities |       |  src/world,camera |       | src/rendering |
+|---------------|       |-------------------|       |---------------|
+| MovementSys   |       | CoordinateSystem  |       | IRenderBackend|
+| PhysicsSync   |       | DepthSorter (Y+Z) |       | PixiRenderer  |
+| AnimationSys  |       | WorldLayers       |       | HeadlessBacknd|
+| Interaction   |       | TiledLoader JSON  |       | 12 Layers     |
+| RenderSyncSys |       | CameraController  |       | GLSL Filters  |
++-------+-------+       +---------+---------+       +-------+-------+
+        |                         |                         |
+        v                         v                         v
++---------------+       +-------------------+       +---------------+
+|  Physics & IO |       | Effects & Audio   |       |   DevTools    |
+|---------------|       |-------------------|       |---------------|
+| Matter.js     |       | LightingSystem    |       | DebugDashbrd  |
+| InputManager  |       | ParticleSystem    |       | SceneInspect  |
+| AssetManager  |       | FogSystem (GLSL)  |       | AssetBrowser  |
+| SaveManager   |       | AudioManager      |       | CollisionViz  |
++---------------+       +-------------------+       +---------------+
 ```
 
-2: A ```PIXI.RenderTexture``` now accepts a ```PIXI.Matrix``` as its second parameter instead of a point. This gives you much more flexibility: 
+### 1. Core Lifecycle & Deterministic Loop (`src/core/`)
+- **`Engine` (`Engine.ts`)**: Manages lifecycle states (`uninitialized` → `initializing` → `ready` → `running` → `paused` → `stopped`), `ResizeObserver` viewport syncing, and global `QualityPreset` switching (`low`, `medium`, `high`, `ultra`).
+- **`EngineLoop` (`EngineLoop.ts`)**: Implements an accumulator-based fixed timestep (`1/60s`, capped sub-steps) for deterministic physics and movement alongside variable-rate rendering and interpolation alpha. Exposes `step(dt)` for headless Vitest simulation.
+- **`EventBus` (`EventBus.ts`) & `SystemRegistry` (`SystemRegistry.ts`)**: Strongly typed pub/sub event bus (`scene:changed`, `interaction:trigger`, `assets:progress`, `engine:quality-changed`) and priority-sorted subsystem hooks.
 
-``` myRenderTexture.render(myDisplayObject, myMatrix) ```
+### 2. Replaceable Rendering & Custom Shaders (`src/rendering/`)
+- **`IRenderBackend` (`Renderer.ts`)**: Abstract rendering contract implemented by both **`PixiRenderer`** (async PixiJS v8 WebGL2/WebGPU `Application`) and **`HeadlessRenderBackend`** (runs full engine + scene transitions in Node/Vitest without a browser DOM).
+- **12 Ordered Render Layers (`RenderLayers.ts`)**: `skybox` → `parallaxFar` → `parallaxMid` → `ground` → `decals` → `shadows` → `world25D` (Y-sorted) → `foreground` → `lighting` → `weather` → `screenFX` → `debugOverlay`.
+- **Custom Filters (`src/rendering/Filters/`)**:
+  - `AtmosphericFogFilter`: Custom GLSL filter computing drifting horizon mist and atmospheric vignette via `vScreenUv` passed from the vertex shader.
+  - `ColorGradingFilter`: `ColorMatrixFilter` subclass with `twilight`, `golden`, `storm`, and `clear` presets.
+  - `BloomGlowFilter`: Selective `BlurFilter` applied exclusively to the additive `lighting` layer when bloom is enabled.
 
-Check out the docs for more info!
+### 3. 2.5D World, Depth Sorting, Camera & Tiled Maps (`src/world/`, `src/camera/`)
+- **`CoordinateSystem` (`CoordinateSystem.ts`)**: Supports both `'topdown-25d'` (`x`, `y - z * elevationScale`) and `'isometric'` (2:1 diamond grid `worldToIso` / `isoToWorld`) projections, subtle Y-relative perspective scaling, and `worldToScreen` / `screenToWorld` transforms accounting for camera zoom and rotation.
+- **`DepthSorter` (`DepthSorter.ts`)**: Deterministic stable sorting using `worldY + depthOffset + layerBias * 0.001` with `worldX` and `id` tie-breakers so characters smoothly walk in front of and behind trees, pillars, and shrines.
+- **`TiledLoader` (`TiledLoader.ts`)**: Parses and exports Tiled-compatible JSON maps (`orthogonal` and `isometric` orientations, `tilelayer`, `objectgroup`, `tilesets`, and custom `properties`).
+- **`SceneManager` (`SceneManager.ts`)**: Handles async scene loading, layer cleanup, and GSAP fade transitions (`switchTo(sceneId, options)`).
+- **`Camera` & `CameraController` (`src/camera/`)**: Smooth exponential damping with velocity look-ahead, viewport/world bounds clamping, zoom limits, and trauma-based `CameraEffects.addShake()`.
 
+### 4. Entity-Component-System & Gameplay (`src/entities/`, `src/animation/`)
+- **Components (`src/entities/components/`)**: Pure data structs (`Transform`, `Depth`, `Sprite`, `Animation`, `Movement`, `Collider`, `Interaction`, `LightEmitter`) decoupled from Pixi display nodes.
+- **Systems (`src/entities/systems/`)**:
+  - `MovementSystem`: Keyboard/gamepad movement, sprint, dash impulse + cooldown, and isometric screen-space axis mapping.
+  - `PhysicsSyncSystem`: Registers static/dynamic/sensor bodies with Matter.js (`PhysicsWorld`) and syncs simulated positions back to `TransformComponent`.
+  - `AnimationSystem`: Drives `AnimationStateMachine` (`idle`, `walk`, `run`, `interact`, `dash`, locked clips, transition rules) and `SpriteAnimationPlayer` frame events.
+  - `InteractionSystem`: Detects closest interactive entity within radius and triggers shrine/object callbacks + events.
+  - `RenderSyncSystem`: Lazily provisions/updates Pixi `Sprite` instances, draws dynamic ground contact shadows, applies 2.5D perspective scale, and sorts `world25D`.
 
+### 5. Lighting, Pooled Particles, Fog, Audio & Storage (`src/effects/`, `src/audio/`, `src/storage/`)
+- **`LightingSystem`**: Ambient tint overlay, directional light shafts, flickering additive radial lights synced to `LightEmitterComponent`, and quality-gated bloom.
+- **`ParticleSystem`**: `ObjectPool`-backed emitters (`firefly`, `rain`, `dust`, `burst`) strictly capped by `quality.maxParticles`.
+- **`FogSystem`**: Orchestrates `AtmosphericFogFilter` and `ColorGradingFilter` according to active `QualitySettings`.
+- **`AudioManager`**: Wraps **Howler.js** channels (`bgm`, `ambient`, `sfx`), crossfades, and mute toggles, paired with a Web Audio API procedural synthesizer fallback so SFX and ambient soundscapes play offline.
+- **`SaveManager` & `SettingsManager`**: Versioned **IndexedDB** save slots (with automatic in-memory fallback for Vitest) and JSON settings import/export.
 
+### 6. Removable Developer Tools (`src/debug/`)
+All inspector panels (`DebugDashboard`, `SceneInspector`, `AssetBrowser`, `AnimationInspector`, `CollisionVisualizer`) live in `src/debug/` and are gated behind `engine.config.enableDevTools`. Disabling that flag or removing `src/debug/` leaves all gameplay, rendering, and simulation systems intact.
 
-[<img src="http://www.pixijs.com/wp-content/uploads/2013/05/headerPanel_projects-898x342.jpg">](http://www.pixijs.com/projects)
-#### JavaScript 2D Renderer ####
+---
 
-The aim of this project is to provide a fast lightweight 2D library that works
-across all devices. The Pixi renderer allows everyone to enjoy the power of
-hardware acceleration without prior knowledge of webGL. Also, it's fast.
+## Project Structure
 
-If you’re interested in pixi.js then feel free to follow me on twitter
-([@doormat23](https://twitter.com/doormat23)) and I will keep you posted!  And
-of course check back on [our site](<http://www.goodboydigital.com/blog/>) as
-any breakthroughs will be posted up there too!
-
-[![Inline docs](http://inch-ci.org/github/GoodBoyDigital/pixi.js.svg?branch=master)](http://inch-ci.org/github/GoodBoyDigital/pixi.js)
-[![Join the chat at https://gitter.im/GoodBoyDigital/pixi.js](https://badges.gitter.im/Join%20Chat.svg)](https://gitter.im/GoodBoyDigital/pixi.js?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge)
-[![Analytics](https://ga-beacon.appspot.com/UA-39213431-2/pixi.js/index)](https://github.com/igrigorik/ga-beacon)
-[![Support us](https://img.shields.io/gratipay/GoodBoyDigital.svg)](https://gratipay.com/GoodBoyDigital/)
-[![Bitdeli Badge](https://d2weczhvl823v0.cloudfront.net/GoodBoyDigital/pixi.js/trend.png)](https://bitdeli.com/free "Bitdeli Badge")
-### Demos ###
-
-- [WebGL Filters!](<http://www.goodboydigital.com/pixijs/examples/15/indexAll.html>)
-
-- [Run pixie run](<http://www.goodboydigital.com/runpixierun/>)
-
-- [Fight for Everyone](<http://www.goodboydigital.com/casestudies/fightforeveryone/>)
-
-- [Flash vs HTML](<http://flashvhtml.com>)
-
-- [Bunny Demo](<http://www.goodboydigital.com/pixijs/bunnymark>)
- 
-- [Storm Brewing](<http://www.goodboydigital.com/pixijs/storm/>)
-
-- [Filters Demo](<http://www.goodboydigital.com/pixijs/examples/15/indexAll.html>)
-
-- [Render Texture Demo](<http://www.goodboydigital.com/pixijs/examples/11/>)
-
-- [Primitives Demo](<http://www.goodboydigital.com/pixijs/examples/13/>)
-
-- [Masking Demo](<http://www.goodboydigital.com/pixijs/examples/14/>)
-
-- [Interaction Demo](<http://www.goodboydigital.com/pixijs/examples/6/>)
-
-- [photonstorm Balls Demo](<http://gametest.mobi/pixi/balls/>)
-
-- [photonstorm Morph Demo](<http://gametest.mobi/pixi/morph/>)
-
-Thanks to [@photonstorm](https://twitter.com/photonstorm) for providing those
-last 2 examples and allowing us to share the source code :)
-
-### Docs ###
-
-[Documentation can be found here](<http://www.goodboydigital.com/pixijs/docs/>)
-
-### Resources ###
-
-[Tutorials and other helpful bits](<https://github.com/GoodBoyDigital/pixi.js/wiki/Resources>)
-
-[Pixi.js forum](<http://www.html5gamedevs.com/forum/15-pixijs/>)
-
-
-### Road Map ###
-
-* Create a Typescript definition file for Pixi.js
-* Implement Flash animation to pixi
-* Update Loader so that it support XHR2 if it is available
-* Improve the Documentation of the Project
-* Create an Asset Loader Tutorial
-* Create a MovieClip Tutorial
-* Create a small game Tutorial
-
-### Contribute ###
-
-Want to be part of the pixi.js project? Great! All are welcome! We will get there quicker together :)
-Whether you find a bug, have a great feature request or you fancy owning a task from the road map above feel free to get in touch.
-
-Make sure to read the [Contributing Guide](https://github.com/GoodBoyDigital/pixi.js/blob/master/CONTRIBUTING.md)
-before submitting changes.
-
-### How to build ###
-
-PixiJS is built with Grunt. If you don't already have this, go install Node and NPM then install the Grunt Command Line.
-
-```
-$> npm install -g grunt-cli
+```text
+src/
+├── core/         # Engine, EngineConfig, EngineLoop, EventBus, SystemRegistry
+├── rendering/    # PixiRenderer, HeadlessRenderBackend, RenderLayers, TextureManager, Filters/
+├── world/        # World, Scene, SceneManager, CoordinateSystem, DepthSorter, TiledLoader
+├── camera/       # Camera, CameraController, CameraEffects
+├── entities/     # Entity, EntityManager, components/, systems/
+├── animation/    # SpriteAnimation, AnimationStateMachine, AnimationManager
+├── effects/      # LightingSystem, ParticleSystem, FogSystem, Shaders/
+├── physics/      # PhysicsWorld, PhysicsAdapter, CollisionLayers
+├── input/        # InputManager, Keyboard, Pointer
+├── assets/       # AssetManager, AssetManifest, TextureAtlas
+├── audio/        # AudioManager
+├── storage/      # SaveManager (IndexedDB), SettingsManager (JSON)
+├── debug/        # DebugDashboard, SceneInspector, AssetBrowser, AnimationInspector, CollisionVisualizer
+├── demo/         # ElderwoodScene, SanctumIsoScene, DemoMaps, ProceduralAssets, DemoHud
+└── main.ts       # Engine composition & demo bootstrap
+docs/media/       # Showcase screenshots, animated GIF, and MP4 walkthrough
+tests/            # Vitest automated test suites
 ```
 
-Then, in the folder where you have downloaded the source, install the build dependencies using npm:
+---
 
-```
-$> npm install
-```
+## Getting Started
 
-Then build:
-
-```
-$> grunt
-```
-
-This will create a minified version at bin/pixi.js and a non-minified version at bin/pixi.dev.js.
-
-It also copies the non-minified version to the examples.
-
-### Current features ###
-
-- WebGL renderer (with automatic smart batching allowing for REALLY fast performance)
-- Canvas renderer (Fastest in town!)
-- Full scene graph
-- Super easy to use API (similar to the flash display list API)
-- Support for texture atlases
-- Asset loader / sprite sheet loader
-- Auto-detect which renderer should be used
-- Full Mouse and Multi-touch Interaction
-- Text
-- BitmapFont text
-- Multiline Text
-- Render Texture
-- Spine support
-- Primitive Drawing
-- Masking
-- Filters
-
-### Usage ###
-
-```javascript
-
-	// You can use either PIXI.WebGLRenderer or PIXI.CanvasRenderer
-	var renderer = new PIXI.WebGLRenderer(800, 600);
-
-	document.body.appendChild(renderer.view);
-
-	var stage = new PIXI.Stage;
-
-	var bunnyTexture = PIXI.Texture.fromImage("bunny.png");
-	var bunny = new PIXI.Sprite(bunnyTexture);
-
-	bunny.position.x = 400;
-	bunny.position.y = 300;
-
-	bunny.scale.x = 2;
-	bunny.scale.y = 2;
-
-	stage.addChild(bunny);
-
-	requestAnimationFrame(animate);
-
-	function animate() {
-		bunny.rotation += 0.01;
-
-		renderer.render(stage);
-
-		requestAnimationFrame(animate);
-	}
+```bash
+npm install
+npm run dev         # Start Vite dev server on http://localhost:3000
+npm test            # Run Vitest unit & regression tests
+npm run typecheck   # Run strict TypeScript check (tsc --noEmit)
+npm run build       # Build production bundle into dist/
 ```
 
-This content is released under the (http://opensource.org/licenses/MIT) MIT License.
+### Demo Controls
 
-[![Analytics](https://ga-beacon.appspot.com/UA-39213431-2/pixi.js/index)](https://github.com/igrigorik/ga-beacon)
+| Key / Input | Action |
+| :--- | :--- |
+| `W A S D` / Arrow Keys | Move character across 2.5D / Isometric plane |
+| `Shift` | Sprint |
+| `Q` / `F` | Dash |
+| `E` / `Space` | Interact / Awaken nearby Rune Shrines |
+| `Mouse Wheel` / `+` `-` | Zoom camera in and out |
+| `Tab` | Switch between **Elderwood 2.5D** and **Sanctum Isometric** |
+| `F3` / `` ` `` | Toggle Engine Inspector & Developer Tools |
+
+---
+
+## Creating a Custom Scene
+
+```ts
+import { Scene, SceneContext } from './src/world/Scene';
+import { createTransform, createSprite, createDepth } from './src/entities/components';
+
+export class CustomCourtyardScene extends Scene {
+  constructor() {
+    super({ id: 'courtyard', name: 'Custom Courtyard', projectionMode: 'topdown-25d' });
+  }
+
+  protected override async onLoad(ctx: SceneContext): Promise<void> {
+    ctx.world.setBounds(2048, 1280);
+  }
+
+  protected override async onEnter(ctx: SceneContext): Promise<void> {
+    const svc = ctx.services as any;
+    const pillar = svc.entities.createEntity('RunicPillar', 'architecture');
+    pillar.addComponent(createTransform(640, 480, 0));
+    pillar.addComponent(createDepth({ offset: 4, perspectiveScale: true, castShadow: true }));
+    pillar.addComponent(createSprite('ruin_pillar'));
+  }
+}
+```
+
+For complete subsystem signatures, see [`ENGINE_API.md`](./ENGINE_API.md).
