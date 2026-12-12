@@ -1,7 +1,7 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { QualitySettings } from '../../core/EngineConfig';
 import { EntityManager } from '../../entities/EntityManager';
-import { LightEmitterComponent, TransformComponent } from '../../entities/components';
+import { LightEmitterComponent } from '../../entities/components';
 import { BloomGlowFilter } from '../../rendering/Filters/BloomGlowFilter';
 import { IRenderBackend } from '../../rendering/Renderer';
 import { CoordinateSystem } from '../../world/CoordinateSystem';
@@ -180,16 +180,16 @@ export class LightingSystem {
     const emitters = this.entities.query('transform', 'lightEmitter');
     const activeIds = new Set<string>();
     for (const entity of emitters) {
-      const transform = entity.getComponent<TransformComponent>('transform');
       const emitter = entity.getComponent<LightEmitterComponent>('lightEmitter');
-      if (!transform || !emitter) continue;
+      if (!emitter) continue;
+      const worldTr = this.entities.getWorldTransform(entity);
 
       activeIds.add(emitter.lightId);
       this.lights.set(emitter.lightId, {
         id: emitter.lightId,
-        x: transform.x,
-        y: transform.y + emitter.offsetY,
-        z: transform.z,
+        x: worldTr.x,
+        y: worldTr.y + emitter.offsetY,
+        z: worldTr.z,
         color: emitter.color,
         radius: emitter.radius,
         intensity: emitter.intensity,
@@ -227,14 +227,15 @@ export class LightingSystem {
     this.lightBeamLayer.removeChildren();
     if (this.directionalIntensity <= 0.01) return;
 
-    const dx = Math.cos(this.directionalAngle) * 280;
-    const dy = Math.sin(this.directionalAngle) * 280;
-    for (let i = 0; i < 4; i++) {
+    const dx = Math.cos(this.directionalAngle) * 420;
+    const dy = Math.sin(this.directionalAngle) * 420;
+    for (let i = -1; i < 6; i++) {
       const beam = new Graphics();
-      const bx = 260 + i * 420;
-      const by = 240 + (i % 2) * 160;
-      beam.poly([bx, by, bx + 110, by, bx + 110 - dx, by - dy, bx - dx, by - dy]);
-      beam.fill({ color: this.directionalColor, alpha: this.directionalIntensity * 0.45 });
+      const bx = i * 380;
+      const by = 40 + (Math.abs(i) % 2) * 140;
+      const w = 130 + (Math.abs(i) % 3) * 28;
+      beam.poly([bx, by, bx + w, by, bx + w + dx, by + Math.abs(dy) + 340, bx + dx, by + Math.abs(dy) + 340]);
+      beam.fill({ color: this.directionalColor, alpha: this.directionalIntensity * 0.36 });
       beam.blendMode = 'add';
       this.lightBeamLayer.addChild(beam);
     }

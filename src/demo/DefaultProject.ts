@@ -20,16 +20,18 @@ function buildMoonstoneSanctuaryScene(): SerializedScene {
 
   for (let r = 0; r < height; r++) {
     for (let c = 0; c < width; c++) {
+      const inSanctumCore = c >= 9 && c <= 12 && r >= 5 && r <= 8;
       const inPlaza = c >= 7 && c <= 14 && r >= 4 && r <= 9;
       const onPath = (r === 7 && c >= 3 && c <= 18) || (c === 11 && r >= 2 && r <= 12);
-      data.push(inPlaza || onPath ? 2 : 1);
+      if (inSanctumCore) data.push(3);
+      else if (inPlaza || onPath) data.push(2);
+      else data.push(1);
     }
   }
 
   let eid = 1;
   const entities: SerializedEntity[] = [];
 
-  // Playable Hero
   entities.push({
     id: eid++,
     name: 'Wanderer',
@@ -68,11 +70,35 @@ function buildMoonstoneSanctuaryScene(): SerializedScene {
     animation: { atlasId: 'hero', defaultClip: 'idle' },
   });
 
-  // Shrines
+  // Reflective moonlit water pool decal in the eastern grove glade
+  entities.push({
+    id: eid++,
+    name: 'MoonlitReflectionPool',
+    tag: 'water',
+    folder: 'Environment',
+    parentId: null,
+    active: true,
+    visible: true,
+    locked: false,
+    transform: { x: 1640, y: 840, z: 0, scaleX: 1.05, scaleY: 1.05, rotation: 0 },
+    depth: { offset: -20, layerBias: -1, perspectiveScale: false, castShadow: false, shadowRadiusX: 0, shadowRadiusY: 0 },
+    sprite: { textureKey: 'water_pool', layer: 'decals', anchorX: 0.5, anchorY: 0.5, tint: 0xffffff, alpha: 0.94, flipX: false },
+    lightEmitter: {
+      lightId: 'water_glimmer',
+      color: 0x38bdf8,
+      radius: 190,
+      intensity: 0.28,
+      offsetY: 0,
+      flickerSpeed: 2.2,
+      flickerAmount: 0.08,
+      enabled: true,
+    },
+  });
+
   const shrines = [
     { name: 'WestMoonShrine', x: 560, y: 690 },
     { name: 'NorthSanctumShrine', x: 1056, y: 360 },
-    { name: 'EastGroveShrine', x: 1560, y: 700 },
+    { name: 'EastGroveShrine', x: 1560, y: 670 },
   ];
   for (const s of shrines) {
     entities.push({
@@ -119,7 +145,6 @@ function buildMoonstoneSanctuaryScene(): SerializedScene {
     });
   }
 
-  // Lanterns
   const lanterns = [
     { name: 'PlazaLanternNW', x: 780, y: 580 },
     { name: 'PlazaLanternNE', x: 1330, y: 580 },
@@ -165,7 +190,49 @@ function buildMoonstoneSanctuaryScene(): SerializedScene {
     });
   }
 
-  // Architecture (Stone Arch + Pillars)
+  // Stone Fire Braziers flanking the Sanctum Archway
+  const braziers = [
+    { name: 'SanctumBrazierW', x: 960, y: 515 },
+    { name: 'SanctumBrazierE', x: 1152, y: 515 },
+  ];
+  for (const b of braziers) {
+    entities.push({
+      id: eid++,
+      name: b.name,
+      tag: 'light',
+      folder: 'Lighting',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: b.x, y: b.y, z: 0, scaleX: 1.0, scaleY: 1.0, rotation: 0 },
+      depth: { offset: 2, layerBias: 0, perspectiveScale: true, castShadow: true, shadowRadiusX: 18, shadowRadiusY: 7 },
+      sprite: { textureKey: 'brazier_bowl', layer: 'world25D', anchorX: 0.5, anchorY: 0.9, tint: 0xffffff, alpha: 1, flipX: false },
+      lightEmitter: {
+        lightId: `brazier_${b.name}`,
+        color: 0xf97316,
+        radius: 210,
+        intensity: 0.82,
+        offsetY: -54,
+        flickerSpeed: 9,
+        flickerAmount: 0.18,
+        enabled: true,
+      },
+      collider: {
+        bodyId: `brazier_${b.name}`,
+        shape: 'circle',
+        width: 22,
+        height: 22,
+        radius: 12,
+        offsetX: 0,
+        offsetY: -4,
+        isStatic: true,
+        isSensor: false,
+        layer: 'PROP',
+      },
+    });
+  }
+
   entities.push({
     id: eid++,
     name: 'SanctumNorthArch',
@@ -214,14 +281,13 @@ function buildMoonstoneSanctuaryScene(): SerializedScene {
     });
   }
 
-  // Foliage (Elder Trees, Ferns, Bioluminescent Mushrooms)
   const trees = [
     { name: 'ElderPineNW', x: 350, y: 420 },
     { name: 'ElderPineN', x: 640, y: 310 },
     { name: 'ElderPineNE', x: 1510, y: 330 },
-    { name: 'ElderPineE', x: 1780, y: 540 },
+    { name: 'ElderPineE', x: 1790, y: 540 },
     { name: 'ElderPineSW', x: 460, y: 1020 },
-    { name: 'ElderPineSE', x: 1640, y: 1020 },
+    { name: 'ElderPineSE', x: 1690, y: 1040 },
     { name: 'ElderPineS', x: 1210, y: 1140 },
   ];
   for (const t of trees) {
@@ -252,9 +318,43 @@ function buildMoonstoneSanctuaryScene(): SerializedScene {
     });
   }
 
+  const boulders = [
+    { name: 'MossBoulderNW', x: 470, y: 520, scale: 1.1 },
+    { name: 'MossBoulderPool', x: 1510, y: 890, scale: 1.0 },
+    { name: 'MossBoulderSE', x: 1775, y: 810, scale: 1.15 },
+  ];
+  for (const b of boulders) {
+    entities.push({
+      id: eid++,
+      name: b.name,
+      tag: 'rock',
+      folder: 'Foliage',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: b.x, y: b.y, z: 0, scaleX: b.scale, scaleY: b.scale, rotation: 0 },
+      depth: { offset: 1, layerBias: 0, perspectiveScale: true, castShadow: true, shadowRadiusX: 28, shadowRadiusY: 10 },
+      sprite: { textureKey: 'moss_boulder', layer: 'world25D', anchorX: 0.5, anchorY: 0.86, tint: 0xffffff, alpha: 1, flipX: false },
+      collider: {
+        bodyId: `rock_${b.name}`,
+        shape: 'rect',
+        width: 56,
+        height: 30,
+        radius: 24,
+        offsetX: 0,
+        offsetY: -6,
+        isStatic: true,
+        isSensor: false,
+        layer: 'WORLD_STATIC',
+      },
+    });
+  }
+
   const accents = [
     { name: 'FernPatchA', tex: 'fern_cluster', x: 520, y: 580 },
     { name: 'FernPatchB', tex: 'fern_cluster', x: 1580, y: 610 },
+    { name: 'FernPatchPool', tex: 'fern_cluster', x: 1740, y: 920 },
     { name: 'GlowFungiA', tex: 'glow_mushroom', x: 610, y: 840 },
     { name: 'GlowFungiB', tex: 'glow_mushroom', x: 1470, y: 820 },
   ];
@@ -315,7 +415,7 @@ function buildMoonstoneSanctuaryScene(): SerializedScene {
       tileWidth: tileW,
       tileHeight: tileH,
       data,
-      palette: { 1: 'ground_moss', 2: 'ground_cobble' },
+      palette: { 1: 'ground_moss', 2: 'ground_cobble', 3: 'ground_runic' },
     },
     layerVisibility: {},
     entities,
@@ -329,8 +429,9 @@ function buildCitadelTerraceScene(): SerializedScene {
 
   for (let r = 0; r < height; r++) {
     for (let c = 0; c < width; c++) {
+      const centerSanctum = c >= 4 && c <= 7 && r >= 4 && r <= 7;
       const inner = c >= 2 && c <= 9 && r >= 2 && r <= 9;
-      data.push(inner ? 1 : 2);
+      data.push(centerSanctum ? 3 : inner ? 1 : 2);
     }
   }
 
@@ -530,7 +631,7 @@ function buildCitadelTerraceScene(): SerializedScene {
       tileWidth: 128,
       tileHeight: 64,
       data,
-      palette: { 1: 'iso_stone', 2: 'iso_moss' },
+      palette: { 1: 'iso_stone', 2: 'iso_moss', 3: 'iso_runic' },
     },
     layerVisibility: {},
     entities,

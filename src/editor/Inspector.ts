@@ -4,7 +4,9 @@ import {
   AnimationComponent,
   ColliderComponent,
   createCollider,
+  createDepth,
   createLightEmitter,
+  createSprite,
   DepthComponent,
   LightEmitterComponent,
   SpriteComponent,
@@ -66,6 +68,11 @@ export class Inspector {
     const anim = entity.getComponent<AnimationComponent>('animation');
 
     const textureKeys = this.store.services.renderer.textures.listIds();
+    const isTexMissing = spr ? !this.store.services.renderer.textures.has(spr.textureKey) : false;
+
+    const candidateParents = this.store.services.entities
+      .getAll()
+      .filter((p) => p.id !== entity.id && !this.store.services.entities.isDescendantOf(p.id, entity.id));
 
     this.root.innerHTML = `
       <div class="pf-panel-header">
@@ -85,6 +92,18 @@ export class Inspector {
               <input class="pf-input" type="text" value="${escapeAttr(entity.tag)}" data-ins="tag" />
               <input class="pf-input" type="text" value="${escapeAttr(entity.folder)}" data-ins="folder" />
             </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Parent</span>
+            <select class="pf-select" data-ins="parent">
+              <option value="">None (Root)</option>
+              ${candidateParents
+                .map(
+                  (p) =>
+                    `<option value="${p.id}" ${entity.parentId === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
+                )
+                .join('')}
+            </select>
           </div>
           <div class="flex items-center gap-4 text-[11px] pt-1">
             <label class="flex items-center gap-1.5 cursor-pointer">
@@ -126,13 +145,33 @@ export class Inspector {
             : ''
         }
 
-        ${
-          spr
-            ? `<div class="pf-section">
-                <div class="pf-section-title"><span>Sprite &amp; Layer</span></div>
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Sprite &amp; Layer</span>
+            ${
+              !spr
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="sprite">Add Sprite</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="sprite">Remove</button>`
+            }
+          </div>
+          ${
+            spr
+              ? `${
+                  isTexMissing
+                    ? `<div class="mb-2 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/40 text-[10px] text-amber-300 flex items-center justify-between gap-2">
+                         <span>Missing texture "${escapeHtml(spr.textureKey)}"</span>
+                         <button class="pf-btn pf-btn-surface !h-[18px] !px-1.5" data-ins-fixasset>Assets</button>
+                       </div>`
+                    : ''
+                }
                 <div class="pf-field-row">
                   <span class="pf-field-label">Texture</span>
                   <select class="pf-select" data-ins="tex">
+                    ${
+                      isTexMissing
+                        ? `<option value="${escapeAttr(spr.textureKey)}" selected>[Missing] ${escapeHtml(spr.textureKey)}</option>`
+                        : ''
+                    }
                     ${textureKeys
                       .map((k) => `<option value="${escapeAttr(k)}" ${k === spr.textureKey ? 'selected' : ''}>${escapeHtml(k)}</option>`)
                       .join('')}
@@ -160,16 +199,23 @@ export class Inspector {
                 </div>
                 <label class="flex items-center gap-1.5 text-[11px] cursor-pointer">
                   <input type="checkbox" ${spr.flipX ? 'checked' : ''} data-ins="flipX" /> Flip Horizontal
-                </label>
-              </div>`
-            : ''
-        }
+                </label>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No sprite component attached.</div>`
+          }
+        </div>
 
-        ${
-          depth
-            ? `<div class="pf-section">
-                <div class="pf-section-title"><span>2.5D Depth &amp; Shadow</span></div>
-                <div class="pf-field-row">
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>2.5D Depth &amp; Shadow</span>
+            ${
+              !depth
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="depth">Add Depth</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="depth">Remove</button>`
+            }
+          </div>
+          ${
+            depth
+              ? `<div class="pf-field-row">
                   <span class="pf-field-label">Depth Offset</span>
                   <input class="pf-input" type="number" step="1" value="${depth.offset}" data-ins="doff" />
                 </div>
@@ -184,10 +230,10 @@ export class Inspector {
                   <label class="flex items-center gap-1.5 cursor-pointer">
                     <input type="checkbox" ${depth.castShadow ? 'checked' : ''} data-ins="dshad" /> Cast Shadow
                   </label>
-                </div>
-              </div>`
-            : ''
-        }
+                </div>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No 2.5D depth sorting attached.</div>`
+          }
+        </div>
 
         <div class="pf-section">
           <div class="pf-section-title">
@@ -307,7 +353,7 @@ export class Inspector {
     this.root.innerHTML = `
       <div class="pf-panel-header">
         <span>Scene Inspector</span>
-        <span class="text-[10px] text-[var(--pf-text-muted)]">No Entity Selected</span>
+        <span class="text-[10px] text-[var(--pf-text-muted)]">World Settings</span>
       </div>
       <div class="pf-panel-body !p-0">
         <div class="pf-section">
@@ -330,6 +376,14 @@ export class Inspector {
               <input class="pf-input" type="number" step="64" value="${bounds.height}" data-sc-bh />
             </div>
           </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Tile Grid</span>
+            <span class="pf-num text-[11px] text-[var(--pf-text-dim)]">${meta?.tileLayer.width ?? 0} x ${meta?.tileLayer.height ?? 0} (${meta?.tileLayer.tileWidth ?? 0}px)</span>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Parallax</span>
+            <span class="pf-num text-[11px] text-[var(--pf-text-dim)]">Far ${meta?.parallax.farFactorX ?? 0} / Mid ${meta?.parallax.midFactorX ?? 0}</span>
+          </div>
         </div>
         <div class="pf-section">
           <div class="pf-section-title"><span>Editor Camera</span></div>
@@ -345,11 +399,18 @@ export class Inspector {
             <input class="pf-input" type="number" step="0.1" min="0.4" max="2.5" value="${world.camera.zoom.toFixed(2)}" data-sc-zoom />
           </div>
         </div>
-        <div class="pf-section text-[11px] text-[var(--pf-text-muted)] space-y-1.5">
-          <div class="text-[var(--pf-text-dim)] font-semibold">Quick Tips</div>
-          <div>Click any sprite in the viewport or Hierarchy to inspect components.</div>
-          <div>Middle-drag or Space+Drag to pan; Wheel to zoom.</div>
-          <div>Drag assets from the bottom Asset Browser directly onto the scene.</div>
+        <div class="pf-section">
+          <div class="pf-section-title"><span>Tile Brush Palette (T)</span></div>
+          <div class="flex flex-wrap gap-1.5">
+            <button class="pf-btn pf-btn-surface ${this.store.getActiveTileGid() === 1 ? 'pf-btn-active' : ''}" data-si-tile="1">Moss</button>
+            <button class="pf-btn pf-btn-surface ${this.store.getActiveTileGid() === 2 ? 'pf-btn-active' : ''}" data-si-tile="2">Cobble</button>
+            <button class="pf-btn pf-btn-surface ${this.store.getActiveTileGid() === 3 ? 'pf-btn-active' : ''}" data-si-tile="3">Runic Slate</button>
+          </div>
+        </div>
+        <div class="pf-section text-[11px] text-[var(--pf-text-muted)] space-y-1">
+          <div class="text-[var(--pf-text-dim)] font-semibold">Studio Controls</div>
+          <div>Right-click Viewport or Hierarchy rows for context actions.</div>
+          <div>Press F to focus selected, F2 to rename, F5 to play.</div>
         </div>
       </div>
     `;
@@ -376,7 +437,14 @@ export class Inspector {
     bhInput?.addEventListener('change', applyBounds);
 
     this.root.querySelector<HTMLInputElement>('[data-sc-zoom]')?.addEventListener('change', (ev) => {
-      this.store.services.world.camera.setZoom(Number((ev.target as HTMLInputElement).value));
+      this.store.setCameraZoom(Number((ev.target as HTMLInputElement).value));
+    });
+
+    this.root.querySelectorAll('[data-si-tile]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.store.setActiveTileGid(Number(btn.getAttribute('data-si-tile')));
+        this.store.setTool('tile');
+      });
     });
   }
 
@@ -395,6 +463,24 @@ export class Inspector {
     bindVal('[data-ins="name"]', 'change', (el) => commit(`Rename ${entity.name}`, (e) => { e.name = el.value.trim() || e.name; }));
     bindVal('[data-ins="tag"]', 'change', (el) => commit(`Change Tag`, (e) => { e.tag = el.value.trim() || 'default'; }));
     bindVal('[data-ins="folder"]', 'change', (el) => commit(`Change Folder`, (e) => { e.folder = el.value.trim() || 'Scene'; }));
+    bindVal('[data-ins="parent"]', 'change', (el) => {
+      const raw = el.value;
+      const nextParentId = raw ? Number(raw) : null;
+      const childWorld = this.store.services.entities.getWorldTransform(entity);
+      const nextParent = nextParentId !== null ? this.store.services.entities.getEntity(nextParentId) : undefined;
+      const parentWorld = nextParent ? this.store.services.entities.getWorldTransform(nextParent) : { x: 0, y: 0, z: 0 };
+
+      commit(`Set Parent`, (e) => {
+        e.parentId = nextParentId;
+        if (nextParent) e.folder = nextParent.folder;
+        const tr = e.getComponent<TransformComponent>('transform');
+        if (tr) {
+          tr.x = Number((childWorld.x - parentWorld.x).toFixed(2));
+          tr.y = Number((childWorld.y - parentWorld.y).toFixed(2));
+          tr.z = Number((childWorld.z - parentWorld.z).toFixed(2));
+        }
+      });
+    });
     bindVal('[data-ins="visible"]', 'change', (el) => commit(`Toggle Visible`, (e) => { e.visible = (el as HTMLInputElement).checked; }));
     bindVal('[data-ins="locked"]', 'change', (el) => commit(`Toggle Locked`, (e) => { e.locked = (el as HTMLInputElement).checked; }));
 
@@ -441,6 +527,22 @@ export class Inspector {
       }
     });
 
+    this.root.querySelector('[data-ins-fixasset]')?.addEventListener('click', () => {
+      this.store.setBottomTab('assets');
+    });
+
+    this.root.querySelector('[data-ins-add="sprite"]')?.addEventListener('click', () => {
+      commit(`Add Sprite`, (e) => {
+        e.addComponent(createSprite('fern_cluster', { anchorX: 0.5, anchorY: 0.88 }));
+      });
+    });
+
+    this.root.querySelector('[data-ins-add="depth"]')?.addEventListener('click', () => {
+      commit(`Add Depth`, (e) => {
+        e.addComponent(createDepth({ offset: 2, perspectiveScale: true, castShadow: true }));
+      });
+    });
+
     this.root.querySelector('[data-ins-add="light"]')?.addEventListener('click', () => {
       commit(`Add Light Emitter`, (e) => {
         e.addComponent(
@@ -475,7 +577,7 @@ export class Inspector {
 
     this.root.querySelectorAll('[data-ins-rem]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const comp = btn.getAttribute('data-ins-rem') as 'lightEmitter' | 'collider';
+        const comp = btn.getAttribute('data-ins-rem') as 'sprite' | 'depth' | 'lightEmitter' | 'collider';
         commit(`Remove ${comp}`, (e) => e.removeComponent(comp));
       });
     });

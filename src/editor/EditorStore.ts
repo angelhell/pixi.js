@@ -1,11 +1,16 @@
+import { Texture } from 'pixi.js';
 import { ColorGradePreset } from '../rendering/Filters/ColorGradingFilter';
 import { RenderLayerId } from '../rendering/RenderLayers';
 import {
+  AnimationComponent,
   createCollider,
   createDepth,
   createLightEmitter,
   createSprite,
   createTransform,
+  LightEmitterComponent,
+  SpriteComponent,
+  TransformComponent,
 } from '../entities/components';
 import { Entity } from '../entities/Entity';
 import { PlayController } from '../runtime/PlayController';
@@ -15,17 +20,25 @@ import {
   cloneScene,
   ForgeProject,
   hydrateEntity,
+  SceneTimelineData,
   SerializedEntity,
   SerializedScene,
   serializeEntity,
+  TimelineProperty,
 } from '../world/SceneSerializer';
 import { CommandHistory } from './CommandHistory';
 import { ConsoleService } from './Console';
 
 export type EditorTool = 'select' | 'move' | 'rotate' | 'scale' | 'tile';
 export type ViewportDisplayMode = 'shaded' | 'wireframe' | 'depth';
-export type BottomDockTab = 'assets' | 'animation' | 'lighting' | 'console' | 'diagnostics' | 'scene';
+export type BottomDockTab = 'assets' | 'animation' | 'timeline' | 'lighting' | 'console' | 'diagnostics' | 'scene';
 export type EntityTemplateKind = 'sprite' | 'light' | 'shrine' | 'collider' | 'tree' | 'pillar' | 'empty';
+
+export interface MissingAssetRef {
+  entityId: number;
+  entityName: string;
+  textureKey: string;
+}
 
 export class EditorStore {
   public readonly history = new CommandHistory(120);
@@ -47,6 +60,8 @@ export class EditorStore {
   private dirty = false;
   private statusMessage = 'Ready';
   private isolatedLayer: RenderLayerId | null = null;
+  private timelinePlaying = false;
+  private timelineTime = 0;
   private listeners = new Set<() => void>();
 
   constructor(
@@ -208,6 +223,218 @@ export class EditorStore {
     this.notify();
   }
 
+  focusSelectedEntity(): void {
+    const ent = this.getSelectedEntity();
+    if (!ent) return;
+    const wt = this.services.entities.getWorldTransform(ent);
+    const proj = this.services.world.coordinates.project25D(wt.x, wt.y, wt.z);
+    this.services.world.camera.setPosition(proj.x, proj.y);
+  }
+
+  resetCameraView(): void {
+    const meta = this.getActiveSceneMeta();
+    const cam = this.services.world.camera;
+    cam.setZoom(1);
+    if (meta) cam.setPosition(meta.camera.x, meta.camera.y);
+  }
+
+  setCameraZoom(zoom: number): void {
+    this.services.world.camera.setZoom(Math.max(0.35, Math.min(3.0, zoom)));
+  }
+
+  getMissingAssetRefs(): MissingAssetRef[] {
+    const missing: MissingAssetRef[] = [];
+    const textures = this.services.renderer.textures;
+    for (const ent of this.services.entities.getAll()) {
+      const spr = ent.getComponent<SpriteComponent>('sprite');
+      if (spr && !textures.has(spr.textureKey)) {
+        missing.push({ entityId: ent.id, entityName: ent.name, textureKey: spr.textureKey });
+      }
+    }
+    return missing;
+  }
+
+  syncCustomClip(
+    atlasId: string,
+    clip: { name: string; frames: string[]; fps: number; loop: boolean; events?: Record<number, string> }
+  ): void {
+    if (!this.project.customClips) this.project.customClips = {};
+    const key = `${atlasId}:${clip.name}`;
+    this.project.customClips[key] = {
+      atlasId,
+      name: clip.name,
+      frames: [...clip.frames],
+      fps: clip.fps,
+      loop: clip.loop,
+      events: clip.events ? { ...clip.events } : {},
+    };
+    this.dirty = true;
+    this.applyProjectCustomClipsToEntities();
+    this.notify();
+  }
+
+  deleteCustomClip(atlasId: string, clipName: string): void {
+    if (!this.project.customClips) return;
+    delete this.project.customClips[`${atlasId}:${clipName}`];
+    this.dirty = true;
+    this.notify();
+  }
+
+  applyProjectCustomClipsToEntities(): void {
+    const custom = this.project.customClips;
+    if (!custom) return;
+    const textures = this.services.renderer.textures;
+    for (const ent of this.services.entities.getAll()) {
+      const anim = ent.getComponent<AnimationComponent>('animation');
+      const spr = ent.getComponent<SpriteComponent>('sprite');
+      if (!anim) continue;
+      const entityAtlasId = spr?.textureKey.split(':')[0] ?? 'hero';
+      for (const def of Object.values(custom)) {
+        if (def.atlasId !== entityAtlasId) continue;
+        const resolvedFrames = def.frames
+          .map((fk) => textures.get(fk))
+          .filter((t): t is Texture => Boolean(t));
+        if (resolvedFrames.length === 0) continue;
+        const events = def.events
+          ? Object.entries(def.events).map(([frameStr, name]) => ({
+              frame: Number(frameStr),
+              name,
+            }))
+          : [];
+        anim.player.addClip({
+          name: def.name,
+          frames: resolvedFrames,
+          fps: def.fps,
+          loop: def.loop,
+          events,
+        });
+      }
+    }
+  }
+
+  getTimeline(): { playing: boolean; currentTime: number; data: SceneTimelineData } {
+    const active = this.runtimeScene.getActiveSceneData();
+    if (active && !active.timeline) {
+      active.timeline = { duration: 6, loop: true, tracks: [] };
+    }
+    return {
+      playing: this.timelinePlaying,
+      currentTime: this.timelineTime,
+      data: active?.timeline ?? { duration: 6, loop: true, tracks: [] },
+    };
+  }
+
+  setTimelinePlaying(playing: boolean): void {
+    this.timelinePlaying = playing;
+    this.notify();
+  }
+
+  setTimelineTime(time: number): void {
+    const tl = this.getTimeline().data;
+    this.timelineTime = Math.max(0, Math.min(tl.duration, time));
+    this.applyTimelineAtTime(this.timelineTime);
+    this.notify();
+  }
+
+  setTimelineLoop(loop: boolean): void {
+    const tl = this.getTimeline().data;
+    tl.loop = loop;
+    this.dirty = true;
+    this.notify();
+  }
+
+  setTimelineDuration(duration: number): void {
+    const tl = this.getTimeline().data;
+    tl.duration = Math.max(1, Math.min(60, duration));
+    if (this.timelineTime > tl.duration) this.timelineTime = tl.duration;
+    this.dirty = true;
+    this.notify();
+  }
+
+  addTimelineKeyframe(entityId: number, property: TimelineProperty, time: number, value: number): void {
+    const tl = this.getTimeline().data;
+    const roundedT = Math.round(Math.max(0, Math.min(tl.duration, time)) * 20) / 20;
+    let track = tl.tracks.find((tr) => tr.entityId === entityId && tr.property === property);
+    if (!track) {
+      track = { entityId, property, keyframes: [] };
+      tl.tracks.push(track);
+    }
+    const existing = track.keyframes.find((k) => Math.abs(k.time - roundedT) < 0.03);
+    if (existing) {
+      existing.value = value;
+    } else {
+      track.keyframes.push({ time: roundedT, value });
+      track.keyframes.sort((a, b) => a.time - b.time);
+    }
+    this.dirty = true;
+    this.notify();
+  }
+
+  removeTimelineKeyframe(entityId: number, property: TimelineProperty, time: number): void {
+    const tl = this.getTimeline().data;
+    const track = tl.tracks.find((tr) => tr.entityId === entityId && tr.property === property);
+    if (!track) return;
+    track.keyframes = track.keyframes.filter((k) => Math.abs(k.time - time) >= 0.03);
+    if (track.keyframes.length === 0) {
+      tl.tracks = tl.tracks.filter((tr) => tr !== track);
+    }
+    this.dirty = true;
+    this.notify();
+  }
+
+  removeTimelineTrack(entityId: number, property: TimelineProperty): void {
+    const tl = this.getTimeline().data;
+    tl.tracks = tl.tracks.filter((tr) => !(tr.entityId === entityId && tr.property === property));
+    this.dirty = true;
+    this.notify();
+  }
+
+  evaluateTimeline(dt: number): void {
+    if (!this.timelinePlaying || this.playController.getMode() === 'play') return;
+    const tl = this.getTimeline().data;
+    let next = this.timelineTime + dt;
+    if (next >= tl.duration) {
+      if (tl.loop) {
+        next = next % tl.duration;
+      } else {
+        next = tl.duration;
+        this.timelinePlaying = false;
+      }
+    }
+    this.timelineTime = next;
+    this.applyTimelineAtTime(next);
+  }
+
+  private applyTimelineAtTime(time: number): void {
+    const tl = this.getTimeline().data;
+    if (tl.tracks.length === 0) return;
+    let changed = false;
+
+    for (const track of tl.tracks) {
+      if (track.keyframes.length === 0) continue;
+      const ent = this.services.entities.getEntity(track.entityId);
+      if (!ent) continue;
+
+      const val = sampleTrackValue(track.keyframes, time);
+      const tr = ent.getComponent<TransformComponent>('transform');
+      const light = ent.getComponent<LightEmitterComponent>('lightEmitter');
+
+      if (track.property === 'x' && tr) tr.x = val;
+      else if (track.property === 'y' && tr) tr.y = val;
+      else if (track.property === 'z' && tr) tr.z = val;
+      else if (track.property === 'rotation' && tr) tr.rotation = val;
+      else if (track.property === 'scaleX' && tr) tr.scaleX = val;
+      else if (track.property === 'scaleY' && tr) tr.scaleY = val;
+      else if (track.property === 'lightIntensity' && light) light.intensity = val;
+      changed = true;
+    }
+
+    if (changed) {
+      this.services.renderSync.sync();
+      this.services.physicsSync.syncBodiesFromEntities();
+    }
+  }
+
   syncCurrentSceneIntoProject(): void {
     const exported = this.runtimeScene.exportSnapshot(this.services);
     if (!exported) return;
@@ -221,6 +448,8 @@ export class EditorStore {
     if (this.playController.getMode() === 'play') {
       this.playController.stop();
     }
+    this.timelinePlaying = false;
+    this.timelineTime = 0;
     this.syncCurrentSceneIntoProject();
     const target = this.project.scenes.find((s) => s.id === sceneId);
     if (!target) return;
@@ -229,6 +458,7 @@ export class EditorStore {
     this.selectedEntityId = null;
     this.history.clear();
     this.runtimeScene.loadScene(target, this.services, { playable: false });
+    this.applyProjectCustomClipsToEntities();
     this.console.push('info', 'Scene', `Loaded "${target.name}" (${target.projectionMode})`);
     this.setStatusMessage(`Active Scene: ${target.name}`);
   }
@@ -294,8 +524,8 @@ export class EditorStore {
         data,
         palette:
           projectionMode === 'isometric'
-            ? { 1: 'iso_moss', 2: 'iso_stone' }
-            : { 1: 'ground_moss', 2: 'ground_cobble' },
+            ? { 1: 'iso_moss', 2: 'iso_stone', 3: 'iso_runic' }
+            : { 1: 'ground_moss', 2: 'ground_cobble', 3: 'ground_runic' },
       },
       layerVisibility: {},
       entities: [],
@@ -619,29 +849,48 @@ export class EditorStore {
     entity.visible = data.visible;
     entity.locked = data.locked;
 
-    const tr = entity.getComponent('transform') as ReturnType<typeof createTransform> | undefined;
+    const tr = entity.getComponent<TransformComponent>('transform');
     if (tr && data.transform) {
       Object.assign(tr, data.transform);
     }
-    const spr = entity.getComponent('sprite') as ReturnType<typeof createSprite> | undefined;
+    const spr = entity.getComponent<SpriteComponent>('sprite');
     if (spr && data.sprite) {
       Object.assign(spr, data.sprite);
+    } else if (!spr && data.sprite) {
+      entity.addComponent(createSprite(data.sprite.textureKey, data.sprite));
+    } else if (spr && !data.sprite) {
+      entity.removeComponent('sprite');
     }
-    const depth = entity.getComponent('depth') as ReturnType<typeof createDepth> | undefined;
+
+    const depth = entity.getComponent<DepthComponent>('depth');
     if (depth && data.depth) {
       Object.assign(depth, data.depth);
+    } else if (!depth && data.depth) {
+      entity.addComponent(createDepth(data.depth));
+    } else if (depth && !data.depth) {
+      entity.removeComponent('depth');
     }
+
     const col = entity.getComponent('collider') as ReturnType<typeof createCollider> | undefined;
     if (col && data.collider) {
       const keepBodyId = col.bodyId;
       Object.assign(col, data.collider);
       col.bodyId = keepBodyId;
+    } else if (!col && data.collider) {
+      entity.addComponent(createCollider({ ...data.collider, bodyId: `${data.collider.bodyId}_${entity.id}` }));
+    } else if (col && !data.collider) {
+      entity.removeComponent('collider');
     }
-    const light = entity.getComponent('lightEmitter') as ReturnType<typeof createLightEmitter> | undefined;
+
+    const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
     if (light && data.lightEmitter) {
       const keepLightId = light.lightId;
       Object.assign(light, data.lightEmitter);
       light.lightId = keepLightId;
+    } else if (!light && data.lightEmitter) {
+      entity.addComponent(createLightEmitter({ ...data.lightEmitter, lightId: `${data.lightEmitter.lightId}_${entity.id}` }));
+    } else if (light && !data.lightEmitter) {
+      entity.removeComponent('lightEmitter');
     }
   }
 
@@ -680,7 +929,7 @@ export class EditorStore {
       this.services.lighting.setAmbient(l.ambientColor, l.ambientAlpha);
       this.services.lighting.setDirectionalLight(l.directionalAngle, l.directionalColor, l.directionalIntensity);
       this.services.lighting.setShadowConfig(l.shadowOpacity, l.shadowLength, l.lightFalloff);
-      this.services.renderSync.setShadowStyle(l.shadowOpacity, l.shadowLength);
+      this.services.renderSync.setShadowStyle(l.shadowOpacity, l.shadowLength, l.directionalAngle);
 
       this.services.fog.setFogEnabled(l.fogEnabled);
       this.services.fog.setDensity(l.fogDensity);
@@ -739,4 +988,25 @@ export class EditorStore {
     this.syncCurrentSceneIntoProject();
     return JSON.stringify(this.project, null, 2);
   }
+}
+
+type DepthComponent = NonNullable<ReturnType<typeof createDepth>>;
+
+function sampleTrackValue(keyframes: Array<{ time: number; value: number }>, t: number): number {
+  const first = keyframes[0];
+  if (!first) return 0;
+  if (t <= first.time) return first.value;
+  const last = keyframes[keyframes.length - 1]!;
+  if (t >= last.time) return last.value;
+
+  for (let i = 0; i < keyframes.length - 1; i++) {
+    const a = keyframes[i]!;
+    const b = keyframes[i + 1]!;
+    if (t >= a.time && t <= b.time) {
+      const span = Math.max(0.0001, b.time - a.time);
+      const alpha = (t - a.time) / span;
+      return a.value + (b.value - a.value) * alpha;
+    }
+  }
+  return last.value;
 }

@@ -11,6 +11,7 @@ export interface ManagedTextureEntry {
 
 export class TextureManager {
   private registry = new Map<string, ManagedTextureEntry>();
+  private missingFallback: Texture | null = null;
 
   register(
     id: string,
@@ -38,8 +39,41 @@ export class TextureManager {
     return this.registry.get(id)?.texture;
   }
 
+  getOrFallback(id: string): { texture: Texture; missing: boolean } {
+    const found = this.registry.get(id)?.texture;
+    if (found) return { texture: found, missing: false };
+    return { texture: this.ensureMissingFallback(), missing: true };
+  }
+
   has(id: string): boolean {
     return this.registry.has(id);
+  }
+
+  private ensureMissingFallback(): Texture {
+    if (this.missingFallback && !this.missingFallback.destroyed) {
+      return this.missingFallback;
+    }
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 48;
+      c.height = 48;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#18181b';
+        ctx.fillRect(0, 0, 48, 48);
+        ctx.fillStyle = '#ec4899';
+        ctx.fillRect(0, 0, 24, 24);
+        ctx.fillRect(24, 24, 24, 24);
+        ctx.strokeStyle = '#f472b6';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, 46, 46);
+      }
+      this.missingFallback = Texture.from(c);
+      this.missingFallback.label = 'missing_asset_fallback';
+      return this.missingFallback;
+    }
+    this.missingFallback = Texture.WHITE;
+    return this.missingFallback;
   }
 
   createFromCanvas(id: string, canvas: HTMLCanvasElement): Texture {

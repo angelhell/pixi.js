@@ -1,6 +1,19 @@
 import { QualityPreset } from '../core/EngineConfig';
 import { InputAction } from '../input/InputManager';
 
+export interface WorkspaceLayoutSettings {
+  leftWidth: number;
+  rightWidth: number;
+  bottomHeight: number;
+  leftVisible: boolean;
+  rightVisible: boolean;
+  bottomCollapsed: boolean;
+  activeTab: string;
+  gridEnabled: boolean;
+  snapEnabled: boolean;
+  gridSize: number;
+}
+
 export interface EngineSettingsJSON {
   version: number;
   quality: QualityPreset;
@@ -17,7 +30,21 @@ export interface EngineSettingsJSON {
     gradingPreset: 'twilight' | 'golden' | 'storm' | 'clear';
   };
   controls: Partial<Record<InputAction, string[]>>;
+  layout?: WorkspaceLayoutSettings;
 }
+
+export const DEFAULT_LAYOUT_SETTINGS: WorkspaceLayoutSettings = {
+  leftWidth: 268,
+  rightWidth: 320,
+  bottomHeight: 236,
+  leftVisible: true,
+  rightVisible: true,
+  bottomCollapsed: false,
+  activeTab: 'assets',
+  gridEnabled: true,
+  snapEnabled: true,
+  gridSize: 32,
+};
 
 export const DEFAULT_SETTINGS: EngineSettingsJSON = {
   version: 1,
@@ -35,6 +62,7 @@ export const DEFAULT_SETTINGS: EngineSettingsJSON = {
     gradingPreset: 'twilight',
   },
   controls: {},
+  layout: { ...DEFAULT_LAYOUT_SETTINGS },
 };
 
 export class SettingsManager {
@@ -57,6 +85,10 @@ export class SettingsManager {
       audio: { ...this.current.audio, ...(patch.audio ?? {}) },
       display: { ...this.current.display, ...(patch.display ?? {}) },
       controls: { ...this.current.controls, ...(patch.controls ?? {}) },
+      layout: {
+        ...(this.current.layout ?? DEFAULT_LAYOUT_SETTINGS),
+        ...(patch.layout ?? {}),
+      },
     };
     return this.getSettings();
   }
@@ -76,6 +108,7 @@ export class SettingsManager {
       audio: parsed.audio,
       display: parsed.display,
       controls: parsed.controls,
+      layout: parsed.layout,
     });
   }
 

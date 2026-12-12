@@ -1,4 +1,3 @@
-import { AnimatedSprite, Application, Texture } from 'pixi.js';
 import { AnimationComponent } from '../entities/components';
 import { EditorStore } from './EditorStore';
 import { ICONS } from './icons';
@@ -13,12 +12,14 @@ interface EditableClip {
 
 export class AnimationEditor {
   private container: HTMLElement | null = null;
-  private previewApp: Application | null = null;
-  private animSprite: AnimatedSprite | null = null;
+  private previewCanvas: HTMLCanvasElement | null = null;
   private selectedAtlasId = 'hero';
   private selectedClipName = 'idle';
   private playing = true;
   private currentFrameIdx = 0;
+  private frameTimer = 0;
+  private lastTickMs = 0;
+  private rafId: number | null = null;
   private clips = new Map<string, EditableClip>();
   private unsub: (() => void) | null = null;
 
@@ -32,29 +33,104 @@ export class AnimationEditor {
       this.render();
     });
     this.render();
+    this.startPreviewLoop();
   }
 
   unmount(): void {
     this.unsub?.();
     this.unsub = null;
-    this.destroyPreviewApp();
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.previewCanvas = null;
     this.container = null;
   }
 
-  private destroyPreviewApp(): void {
-    if (this.animSprite && !this.animSprite.destroyed) {
-      this.animSprite.destroy();
-    }
-    this.animSprite = null;
-    if (this.previewApp) {
-      this.previewApp.destroy(true);
-      this.previewApp = null;
+  private startPreviewLoop(): void {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.lastTickMs = performance.now();
+
+    const tick = (now: number): void => {
+      if (!this.container) return;
+      const dt = Math.min(0.1, (now - this.lastTickMs) / 1000);
+      this.lastTickMs = now;
+
+      const clip = this.clips.get(this.selectedClipName);
+      if (clip && clip.frameKeys.length > 0) {
+        if (this.playing) {
+          this.frameTimer += dt;
+          const step = 1 / Math.max(1, clip.fps);
+          if (this.frameTimer >= step) {
+            this.frameTimer -= step;
+            const next = this.currentFrameIdx + 1;
+            if (next >= clip.frameKeys.length) {
+              if (clip.loop) {
+                this.currentFrameIdx = 0;
+              } else {
+                this.currentFrameIdx = clip.frameKeys.length - 1;
+                this.playing = false;
+              }
+            } else {
+              this.currentFrameIdx = next;
+            }
+            const badge = this.container.querySelector('[data-ae-framebadge]');
+            if (badge) badge.textContent = `F${this.currentFrameIdx}`;
+          }
+        }
+        this.drawPreviewFrame(clip);
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private drawPreviewFrame(clip: EditableClip): void {
+    const canvas = this.previewCanvas;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const atlas = this.store.services.assets.getAtlas(this.selectedAtlasId);
+    const rec = this.store.services.assets.listRecords().find((r) => r.id === this.selectedAtlasId);
+    if (!atlas || !(rec?.previewSource instanceof HTMLCanvasElement)) return;
+
+    const fk = clip.frameKeys[this.currentFrameIdx % clip.frameKeys.length] ?? '';
+    const frameName = fk.includes(':') ? fk.split(':')[1]! : fk;
+    const frameTex = atlas.frames.get(frameName);
+    if (!frameTex) return;
+
+    const r = frameTex.frame;
+    const scale = Math.min((canvas.width - 16) / r.width, (canvas.height - 16) / r.height);
+    const dw = r.width * scale;
+    const dh = r.height * scale;
+    ctx.drawImage(
+      rec.previewSource,
+      r.x,
+      r.y,
+      r.width,
+      r.height,
+      (canvas.width - dw) * 0.5,
+      (canvas.height - dh) * 0.5,
+      dw,
+      dh
+    );
+
+    const evtName = clip.events[this.currentFrameIdx];
+    if (evtName) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.fillText(evtName, 6, canvas.height - 6);
     }
   }
 
   private syncFromEntityOrAtlas(): void {
     const atlas = this.store.services.assets.getAtlas(this.selectedAtlasId);
     if (!atlas) return;
+    const customClips = this.store.getProject().customClips ?? {};
+
     if (this.clips.size === 0) {
       for (const [name, frames] of atlas.animations.entries()) {
         this.clips.set(name, {
@@ -63,6 +139,18 @@ export class AnimationEditor {
           loop: name !== 'interact',
           frameKeys: frames.map((_, i) => `${this.selectedAtlasId}:${atlas.frameNamesByClip(name)[i] ?? ''}`),
           events: name === 'walk' ? { 1: 'footstep', 3: 'footstep' } : name === 'interact' ? { 1: 'chime' } : {},
+        });
+      }
+    }
+
+    for (const def of Object.values(customClips)) {
+      if (def.atlasId === this.selectedAtlasId) {
+        this.clips.set(def.name, {
+          name: def.name,
+          fps: def.fps,
+          loop: def.loop,
+          frameKeys: [...def.frames],
+          events: def.events ? { ...def.events } : {},
         });
       }
     }
@@ -77,11 +165,22 @@ export class AnimationEditor {
     }
   }
 
+  private persistClip(clip: EditableClip): void {
+    this.store.syncCustomClip(this.selectedAtlasId, {
+      name: clip.name,
+      frames: clip.frameKeys,
+      fps: clip.fps,
+      loop: clip.loop,
+      events: clip.events,
+    });
+  }
+
   private render(): void {
     if (!this.container) return;
     const atlas = this.store.services.assets.getAtlas(this.selectedAtlasId);
     const clip = this.clips.get(this.selectedClipName) ?? Array.from(this.clips.values())[0];
     const allFrames = atlas ? Array.from(atlas.frames.keys()) : [];
+    const builtInCount = atlas ? atlas.animations.size : 0;
 
     const sel = this.store.getSelectedEntity();
     const selAnim = sel?.getComponent<AnimationComponent>('animation');
@@ -89,7 +188,7 @@ export class AnimationEditor {
 
     this.container.innerHTML = `
       <div class="flex h-full overflow-hidden">
-        <div class="w-[180px] border-r border-[var(--pf-border)] bg-[var(--pf-shell)] p-2 flex flex-col gap-2 shrink-0">
+        <div class="w-[188px] border-r border-[var(--pf-border)] bg-[var(--pf-shell)] p-2 flex flex-col gap-2 shrink-0">
           <div class="flex items-center justify-between">
             <span class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)]">Clips</span>
             <button class="pf-btn pf-btn-surface !h-[20px] !px-1.5" data-ae-newclip>${ICONS.plus}<span>Clip</span></button>
@@ -98,10 +197,17 @@ export class AnimationEditor {
             ${Array.from(this.clips.values())
               .map(
                 (c) => `
-                  <button class="pf-tree-row w-full text-left ${c.name === clip?.name ? 'selected' : ''}" data-ae-clip="${escapeAttr(c.name)}">
-                    <span>${escapeHtml(c.name)}</span>
-                    <span class="pf-num text-[10px] text-[var(--pf-text-muted)]">${c.fps}fps</span>
-                  </button>
+                  <div class="pf-tree-row w-full ${c.name === clip?.name ? 'selected' : ''}" data-ae-clip="${escapeAttr(c.name)}">
+                    <span class="truncate">${escapeHtml(c.name)}</span>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <span class="pf-num text-[10px] text-[var(--pf-text-muted)]">${c.fps}fps</span>
+                      ${
+                        !atlas?.animations.has(c.name) && this.clips.size > builtInCount
+                          ? `<button class="pf-icon-btn !w-4 !h-4 hover:!text-red-400" data-ae-delclip="${escapeAttr(c.name)}" title="Delete Custom Clip">${ICONS.trash}</button>`
+                          : ''
+                      }
+                    </div>
+                  </div>
                 `
               )
               .join('')}
@@ -127,10 +233,12 @@ export class AnimationEditor {
 
         <div class="w-[172px] border-r border-[var(--pf-border)] bg-[var(--pf-void)] flex flex-col items-center justify-between p-2 shrink-0">
           <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)] w-full flex justify-between">
-            <span>AnimatedSprite</span>
-            <span class="pf-num text-blue-400">F${this.currentFrameIdx}</span>
+            <span>Sprite Preview</span>
+            <span class="pf-num text-blue-400" data-ae-framebadge>F${this.currentFrameIdx}</span>
           </div>
-          <div class="w-[132px] h-[126px] rounded border border-[var(--pf-border)] bg-[#0b0e14] flex items-center justify-center overflow-hidden" data-ae-preview></div>
+          <div class="w-[132px] h-[126px] rounded border border-[var(--pf-border)] bg-[#0b0e14] flex items-center justify-center overflow-hidden">
+            <canvas width="130" height="124" data-ae-canvas></canvas>
+          </div>
           <div class="flex items-center gap-1.5 w-full justify-center">
             <button class="pf-btn pf-btn-surface !h-[22px]" data-ae-play>${this.playing ? ICONS.pause : ICONS.play}</button>
             <button class="pf-btn pf-btn-surface !h-[22px]" data-ae-prev>&lt;</button>
@@ -151,7 +259,7 @@ export class AnimationEditor {
             </div>
             <div class="flex items-center gap-1.5 text-[11px]">
               <span class="text-[var(--pf-text-dim)]">Frame Event:</span>
-              <input class="pf-input !w-[110px] !h-[22px]" type="text" placeholder="e.g. footstep" value="${escapeAttr(
+              <input class="pf-input !w-[118px] !h-[22px]" type="text" placeholder="e.g. footstep" value="${escapeAttr(
                 clip?.events[this.currentFrameIdx] ?? ''
               )}" data-ae-event />
             </div>
@@ -181,7 +289,7 @@ export class AnimationEditor {
             </div>
 
             <div>
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-muted)] mb-1">Atlas Sprite Sheet Frames (click to append/toggle)</div>
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-muted)] mb-1">Atlas Sprite Sheet Frames (click to add/remove)</div>
               <div class="flex flex-wrap gap-1">
                 ${allFrames
                   .map((fn) => {
@@ -199,59 +307,10 @@ export class AnimationEditor {
       </div>
     `;
 
-    void this.mountPixiAnimatedPreview(clip);
+    this.previewCanvas = this.container.querySelector<HTMLCanvasElement>('[data-ae-canvas]');
+    if (clip) this.drawPreviewFrame(clip);
     this.populateFrameThumbs();
     this.wireEvents(clip);
-  }
-
-  private async mountPixiAnimatedPreview(clip?: EditableClip): Promise<void> {
-    const slot = this.container?.querySelector<HTMLElement>('[data-ae-preview]');
-    if (!slot || !clip) return;
-
-    const textures: Texture[] = clip.frameKeys
-      .map((k) => this.store.services.renderer.textures.get(k))
-      .filter((t): t is Texture => Boolean(t));
-    if (textures.length === 0) return;
-
-    if (!this.previewApp) {
-      this.previewApp = new Application();
-      await this.previewApp.init({
-        width: 130,
-        height: 124,
-        backgroundAlpha: 0,
-        antialias: true,
-        autoStart: true,
-      });
-    }
-    if (!slot.isConnected) return;
-    slot.innerHTML = '';
-    slot.appendChild(this.previewApp.canvas);
-
-    this.previewApp.stage.removeChildren();
-    if (this.animSprite && !this.animSprite.destroyed) {
-      this.animSprite.destroy();
-    }
-
-    const spr = new AnimatedSprite(textures);
-    spr.anchor.set(0.5);
-    spr.position.set(65, 66);
-    spr.scale.set(1.25);
-    spr.animationSpeed = clip.fps / 60;
-    spr.loop = clip.loop;
-    spr.onFrameChange = (idx) => {
-      this.currentFrameIdx = idx;
-      const badge = this.container?.querySelector('[data-ae-preview]')?.parentElement?.querySelector('.pf-num');
-      if (badge) badge.textContent = `F${idx}`;
-    };
-
-    if (this.playing) {
-      spr.play();
-    } else {
-      spr.gotoAndStop(this.currentFrameIdx % textures.length);
-    }
-
-    this.previewApp.stage.addChild(spr);
-    this.animSprite = spr;
   }
 
   private populateFrameThumbs(): void {
@@ -278,9 +337,10 @@ export class AnimationEditor {
   private wireEvents(clip?: EditableClip): void {
     if (!this.container) return;
 
-    this.container.querySelectorAll('[data-ae-clip]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.selectedClipName = btn.getAttribute('data-ae-clip') ?? 'idle';
+    this.container.querySelectorAll('[data-ae-clip]').forEach((row) => {
+      row.addEventListener('click', (ev) => {
+        if ((ev.target as HTMLElement).closest('[data-ae-delclip]')) return;
+        this.selectedClipName = row.getAttribute('data-ae-clip') ?? 'idle';
         this.currentFrameIdx = 0;
         const sel = this.store.getSelectedEntity();
         const anim = sel?.getComponent<AnimationComponent>('animation');
@@ -290,25 +350,35 @@ export class AnimationEditor {
       });
     });
 
+    this.container.querySelectorAll('[data-ae-delclip]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const name = btn.getAttribute('data-ae-delclip') ?? '';
+        this.clips.delete(name);
+        this.store.deleteCustomClip(this.selectedAtlasId, name);
+        if (this.selectedClipName === name) {
+          this.selectedClipName = Array.from(this.clips.keys())[0] ?? 'idle';
+        }
+        this.render();
+      });
+    });
+
     this.container.querySelector('[data-ae-newclip]')?.addEventListener('click', () => {
       const name = `custom_${this.clips.size + 1}`;
-      this.clips.set(name, {
+      const created: EditableClip = {
         name,
         fps: 8,
         loop: true,
         frameKeys: [`${this.selectedAtlasId}:idle_0`, `${this.selectedAtlasId}:idle_1`],
         events: {},
-      });
+      };
+      this.clips.set(name, created);
       this.selectedClipName = name;
-      this.render();
+      this.persistClip(created);
     });
 
     this.container.querySelector('[data-ae-play]')?.addEventListener('click', () => {
       this.playing = !this.playing;
-      if (this.animSprite) {
-        if (this.playing) this.animSprite.play();
-        else this.animSprite.stop();
-      }
       this.render();
     });
 
@@ -316,7 +386,6 @@ export class AnimationEditor {
       if (!clip || clip.frameKeys.length === 0) return;
       this.playing = false;
       this.currentFrameIdx = (this.currentFrameIdx - 1 + clip.frameKeys.length) % clip.frameKeys.length;
-      this.animSprite?.gotoAndStop(this.currentFrameIdx);
       this.render();
     });
 
@@ -324,27 +393,19 @@ export class AnimationEditor {
       if (!clip || clip.frameKeys.length === 0) return;
       this.playing = false;
       this.currentFrameIdx = (this.currentFrameIdx + 1) % clip.frameKeys.length;
-      this.animSprite?.gotoAndStop(this.currentFrameIdx);
       this.render();
     });
 
     this.container.querySelector<HTMLInputElement>('[data-ae-fps]')?.addEventListener('change', (ev) => {
       if (!clip) return;
       clip.fps = Math.max(1, Math.min(60, Number((ev.target as HTMLInputElement).value)));
-      const sel = this.store.getSelectedEntity();
-      const playerClip = sel?.getComponent<AnimationComponent>('animation')?.player.getClip(clip.name);
-      if (playerClip) playerClip.fps = clip.fps;
-      if (this.animSprite) this.animSprite.animationSpeed = clip.fps / 60;
-      this.render();
+      this.persistClip(clip);
     });
 
     this.container.querySelector<HTMLInputElement>('[data-ae-loop]')?.addEventListener('change', (ev) => {
       if (!clip) return;
       clip.loop = (ev.target as HTMLInputElement).checked;
-      const sel = this.store.getSelectedEntity();
-      const playerClip = sel?.getComponent<AnimationComponent>('animation')?.player.getClip(clip.name);
-      if (playerClip) playerClip.loop = clip.loop;
-      if (this.animSprite) this.animSprite.loop = clip.loop;
+      this.persistClip(clip);
     });
 
     this.container.querySelector<HTMLInputElement>('[data-ae-event]')?.addEventListener('change', (ev) => {
@@ -352,14 +413,13 @@ export class AnimationEditor {
       const val = (ev.target as HTMLInputElement).value.trim();
       if (val) clip.events[this.currentFrameIdx] = val;
       else delete clip.events[this.currentFrameIdx];
-      this.render();
+      this.persistClip(clip);
     });
 
     this.container.querySelectorAll('[data-ae-tlframe]').forEach((el) => {
       el.addEventListener('click', () => {
         this.playing = false;
         this.currentFrameIdx = Number(el.getAttribute('data-ae-tlframe'));
-        this.animSprite?.gotoAndStop(this.currentFrameIdx);
         this.render();
       });
     });
@@ -371,10 +431,11 @@ export class AnimationEditor {
         const idx = clip.frameKeys.indexOf(fk);
         if (idx >= 0 && clip.frameKeys.length > 1) {
           clip.frameKeys.splice(idx, 1);
+          this.currentFrameIdx = Math.min(this.currentFrameIdx, clip.frameKeys.length - 1);
         } else if (idx < 0) {
           clip.frameKeys.push(fk);
         }
-        this.render();
+        this.persistClip(clip);
       });
     });
 

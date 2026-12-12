@@ -148,6 +148,25 @@ export interface SerializedSceneLighting {
   rainEnabled: boolean;
 }
 
+export type TimelineProperty = 'x' | 'y' | 'z' | 'rotation' | 'scaleX' | 'scaleY' | 'lightIntensity';
+
+export interface TimelineKeyframe {
+  time: number;
+  value: number;
+}
+
+export interface SceneTimelineTrack {
+  entityId: number;
+  property: TimelineProperty;
+  keyframes: TimelineKeyframe[];
+}
+
+export interface SceneTimelineData {
+  duration: number;
+  loop: boolean;
+  tracks: SceneTimelineTrack[];
+}
+
 export interface SerializedScene {
   id: string;
   name: string;
@@ -174,6 +193,7 @@ export interface SerializedScene {
   tileLayer: SerializedTileLayer;
   layerVisibility: Partial<Record<RenderLayerId, boolean>>;
   entities: SerializedEntity[];
+  timeline?: SceneTimelineData;
 }
 
 export interface ForgeProject {

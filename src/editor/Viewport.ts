@@ -13,11 +13,14 @@ export class Viewport {
   private root: HTMLElement | null = null;
   private canvasHost: HTMLElement | null = null;
   private overlayCanvas: HTMLCanvasElement | null = null;
+  private contextHost: HTMLElement | null = null;
   private statusCoordsEl: HTMLElement | null = null;
   private statusZoomEl: HTMLElement | null = null;
   private unsubStore: (() => void) | null = null;
 
   private panDragging = false;
+  private panMovedPx = 0;
+  private panRightButton = false;
   private spaceDown = false;
   private gizmoDragging: GizmoHandle = 'none';
   private dragStartWorld = { x: 0, y: 0 };
@@ -49,17 +52,19 @@ export class Viewport {
             <span class="text-[10px] text-[var(--pf-text-muted)]">Tile:</span>
             <button class="pf-btn pf-btn-surface !h-[21px] !px-2" data-tile-gid="1">Moss</button>
             <button class="pf-btn pf-btn-surface !h-[21px] !px-2" data-tile-gid="2">Cobble</button>
+            <button class="pf-btn pf-btn-surface !h-[21px] !px-2" data-tile-gid="3">Runic</button>
           </div>
         </div>
         <div class="flex items-center gap-1.5">
           <button class="pf-btn pf-btn-surface !h-[22px]" data-vp-origin>Origin</button>
           <button class="pf-btn pf-btn-surface !h-[22px]" data-vp-zoomfit>Reset Cam</button>
-          <button class="pf-btn pf-btn-surface !h-[22px]" data-vp-focus>Focus</button>
+          <button class="pf-btn pf-btn-surface !h-[22px]" data-vp-focus title="Focus Selected (F)">Focus</button>
         </div>
       </div>
       <div class="pf-viewport-stage" data-vp-stage>
         <div class="pf-viewport-canvas-host" data-vp-canvas-host></div>
         <canvas class="pf-viewport-overlay" data-vp-overlay></canvas>
+        <div class="hidden" data-vp-ctx></div>
         <div class="pf-viewport-statusbar pf-num">
           <span data-vp-coords>X: 0.0  Y: 0.0</span>
           <span>|</span>
@@ -72,6 +77,7 @@ export class Viewport {
 
     this.canvasHost = parent.querySelector('[data-vp-canvas-host]');
     this.overlayCanvas = parent.querySelector('[data-vp-overlay]');
+    this.contextHost = parent.querySelector('[data-vp-ctx]');
     this.statusCoordsEl = parent.querySelector('[data-vp-coords]');
     this.statusZoomEl = parent.querySelector('[data-vp-zoom]');
 
@@ -82,8 +88,163 @@ export class Viewport {
     this.bindEvents();
     this.unsubStore = this.store.subscribe(() => this.syncTopBarState());
     this.store.playController.subscribe(() => this.syncTopBarState());
+    document.addEventListener('click', this.closeContextMenuOnDocClick);
     this.syncTopBarState();
     return this.canvasHost;
+  }
+
+  private closeContextMenuOnDocClick = (ev: MouseEvent): void => {
+    const t = ev.target as HTMLElement | null;
+    if (!t?.closest('[data-vp-ctx]')) {
+      this.closeContextMenu();
+    }
+  };
+
+  private closeContextMenu(): void {
+    if (this.contextHost) {
+      this.contextHost.classList.add('hidden');
+      this.contextHost.innerHTML = '';
+    }
+  }
+
+  private openContextMenu(clientX: number, clientY: number, sx: number, sy: number): void {
+    if (!this.contextHost) return;
+    const picked = this.pickEntityAtScreen(sx, sy);
+    if (picked) {
+      this.store.selectEntity(picked.id);
+    }
+    const sel = picked ?? this.store.getSelectedEntity();
+    const worldPt = this.store.services.world.coordinates.screenToWorld(
+      sx,
+      sy,
+      this.store.services.world.camera
+    );
+
+    const x = Math.min(clientX, window.innerWidth - 200);
+    const y = Math.min(clientY, window.innerHeight - 250);
+
+    this.contextHost.innerHTML = sel
+      ? `<div class="pf-context-menu" style="left:${x}px; top:${y}px">
+           <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-muted)] truncate">${escapeHtml(sel.name)}</div>
+           <button class="pf-dropdown-item" data-vpctx="focus"><span>Focus Camera</span><span class="font-mono text-[10px] text-[var(--pf-text-muted)]">F</span></button>
+           <button class="pf-dropdown-item" data-vpctx="tool-move"><span>Move Tool</span><span class="font-mono text-[10px] text-[var(--pf-text-muted)]">W</span></button>
+           <button class="pf-dropdown-item" data-vpctx="tool-rotate"><span>Rotate Tool</span><span class="font-mono text-[10px] text-[var(--pf-text-muted)]">E</span></button>
+           <button class="pf-dropdown-item" data-vpctx="tool-scale"><span>Scale Tool</span><span class="font-mono text-[10px] text-[var(--pf-text-muted)]">R</span></button>
+           <div class="pf-dropdown-sep"></div>
+           <button class="pf-dropdown-item" data-vpctx="dup"><span>Duplicate</span><span class="font-mono text-[10px] text-[var(--pf-text-muted)]">Ctrl+D</span></button>
+           <button class="pf-dropdown-item" data-vpctx="reset-tr"><span>Reset Transform</span></button>
+           ${sel.parentId !== null ? `<button class="pf-dropdown-item" data-vpctx="unparent"><span>Unparent to Root</span></button>` : ''}
+           <button class="pf-dropdown-item" data-vpctx="lock"><span>${sel.locked ? 'Unlock' : 'Lock'}</span></button>
+           <button class="pf-dropdown-item" data-vpctx="vis"><span>${sel.visible ? 'Hide' : 'Show'}</span></button>
+           <div class="pf-dropdown-sep"></div>
+           <button class="pf-dropdown-item !text-red-400" data-vpctx="del"><span>Delete</span><span class="font-mono text-[10px]">Del</span></button>
+         </div>`
+      : `<div class="pf-context-menu" style="left:${x}px; top:${y}px">
+           <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-muted)]">Place Here</div>
+           <button class="pf-dropdown-item" data-vpctx="add-light"><span>Point Lantern Light</span></button>
+           <button class="pf-dropdown-item" data-vpctx="add-shrine"><span>Interactive Shrine</span></button>
+           <button class="pf-dropdown-item" data-vpctx="add-pillar"><span>Stone Pillar</span></button>
+           <button class="pf-dropdown-item" data-vpctx="add-tree"><span>Elder Tree</span></button>
+           <button class="pf-dropdown-item" data-vpctx="add-sprite"><span>Fern Prop</span></button>
+           <div class="pf-dropdown-sep"></div>
+           <button class="pf-dropdown-item" data-vpctx="toggle-grid"><span>Toggle Grid</span><span class="font-mono text-[10px] text-[var(--pf-text-muted)]">G</span></button>
+           <button class="pf-dropdown-item" data-vpctx="reset-cam"><span>Reset Camera</span></button>
+         </div>`;
+
+    this.contextHost.classList.remove('hidden');
+
+    this.contextHost.querySelectorAll('[data-vpctx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.getAttribute('data-vpctx') ?? '';
+        this.closeContextMenu();
+        this.executeContextAction(act, sel, worldPt);
+      });
+    });
+  }
+
+  private executeContextAction(act: string, sel: Entity | undefined, worldPt: { x: number; y: number }): void {
+    switch (act) {
+      case 'focus':
+        this.store.focusSelectedEntity();
+        break;
+      case 'tool-move':
+        this.store.setTool('move');
+        break;
+      case 'tool-rotate':
+        this.store.setTool('rotate');
+        break;
+      case 'tool-scale':
+        this.store.setTool('scale');
+        break;
+      case 'dup':
+        if (sel) this.store.duplicateEntity(sel.id);
+        break;
+      case 'reset-tr':
+        if (sel) {
+          const before = serializeEntity(sel);
+          this.store.commitEntitySnapshotChange(sel.id, `Reset ${sel.name} Transform`, before, (e) => {
+            const tr = e.getComponent<TransformComponent>('transform');
+            if (tr) {
+              tr.z = 0;
+              tr.rotation = 0;
+              tr.scaleX = 1;
+              tr.scaleY = 1;
+            }
+          });
+        }
+        break;
+      case 'unparent':
+        if (sel) {
+          const before = serializeEntity(sel);
+          const wt = this.store.services.entities.getWorldTransform(sel);
+          this.store.commitEntitySnapshotChange(sel.id, `Unparent ${sel.name}`, before, (e) => {
+            e.parentId = null;
+            const tr = e.getComponent<TransformComponent>('transform');
+            if (tr) {
+              tr.x = wt.x;
+              tr.y = wt.y;
+              tr.z = wt.z;
+            }
+          });
+        }
+        break;
+      case 'lock':
+        if (sel) {
+          const before = serializeEntity(sel);
+          this.store.commitEntitySnapshotChange(sel.id, `Toggle Lock`, before, (e) => { e.locked = !e.locked; });
+        }
+        break;
+      case 'vis':
+        if (sel) {
+          const before = serializeEntity(sel);
+          this.store.commitEntitySnapshotChange(sel.id, `Toggle Visibility`, before, (e) => { e.visible = !e.visible; });
+        }
+        break;
+      case 'del':
+        if (sel) this.store.deleteEntity(sel.id);
+        break;
+      case 'add-light':
+        this.store.createEntityFromTemplate('light', worldPt.x, worldPt.y);
+        break;
+      case 'add-shrine':
+        this.store.createEntityFromTemplate('shrine', worldPt.x, worldPt.y);
+        break;
+      case 'add-pillar':
+        this.store.createEntityFromTemplate('pillar', worldPt.x, worldPt.y);
+        break;
+      case 'add-tree':
+        this.store.createEntityFromTemplate('tree', worldPt.x, worldPt.y);
+        break;
+      case 'add-sprite':
+        this.store.createEntityFromTemplate('sprite', worldPt.x, worldPt.y);
+        break;
+      case 'toggle-grid':
+        this.store.toggleGrid();
+        break;
+      case 'reset-cam':
+        this.store.resetCameraView();
+        break;
+    }
   }
 
   private syncTopBarState(): void {
@@ -148,25 +309,16 @@ export class Viewport {
     });
 
     this.root.querySelector('[data-vp-zoomfit]')?.addEventListener('click', () => {
-      const meta = this.store.getActiveSceneMeta();
-      const cam = this.store.services.world.camera;
-      cam.setZoom(1);
-      if (meta) cam.setPosition(meta.camera.x, meta.camera.y);
+      this.store.resetCameraView();
     });
 
     this.root.querySelector('[data-vp-focus]')?.addEventListener('click', () => {
-      const ent = this.store.getSelectedEntity();
-      const tr = ent?.getComponent<TransformComponent>('transform');
-      if (!tr) return;
-      const proj = this.store.services.world.coordinates.project25D(tr.x, tr.y, tr.z);
-      this.store.services.world.camera.setPosition(proj.x, proj.y);
+      this.store.focusSelectedEntity();
     });
 
-    // Keyboard space pan helper
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
 
-    // Drag & drop from Asset Browser
     overlay.addEventListener('dragover', (ev) => {
       ev.preventDefault();
     });
@@ -184,7 +336,7 @@ export class Viewport {
           this.store.services.world.camera
         );
         const tpl =
-          payload.id.includes('lantern')
+          payload.id.includes('lantern') || payload.id.includes('brazier')
             ? 'light'
             : payload.id.includes('shrine')
             ? 'shrine'
@@ -212,15 +364,17 @@ export class Viewport {
 
     overlay.addEventListener('pointerdown', (ev) => {
       if (this.store.playController.getMode() === 'play') return;
+      this.closeContextMenu();
       const rect = overlay.getBoundingClientRect();
       const sx = ev.clientX - rect.left;
       const sy = ev.clientY - rect.top;
       const world = this.store.services.world;
       const worldPt = world.coordinates.screenToWorld(sx, sy, world.camera);
 
-      // Pan with Middle, Right button, or Space + Left
       if (ev.button === 1 || ev.button === 2 || (ev.button === 0 && this.spaceDown)) {
         this.panDragging = true;
+        this.panMovedPx = 0;
+        this.panRightButton = ev.button === 2;
         this.dragStartScreen = { x: ev.clientX, y: ev.clientY };
         this.dragInitialCam = { x: world.camera.x, y: world.camera.y };
         overlay.setPointerCapture(ev.pointerId);
@@ -229,7 +383,6 @@ export class Viewport {
 
       if (ev.button !== 0) return;
 
-      // Tile Painting tool
       if (this.store.getTool() === 'tile') {
         this.tilePainting = true;
         this.paintAtWorld(worldPt.x, worldPt.y);
@@ -237,7 +390,6 @@ export class Viewport {
         return;
       }
 
-      // Check Gizmo handles on currently selected entity
       const selected = this.store.getSelectedEntity();
       if (selected && !selected.locked && this.store.getTool() !== 'select') {
         const handle = this.hitTestGizmo(selected, sx, sy);
@@ -251,11 +403,9 @@ export class Viewport {
         }
       }
 
-      // Otherwise pick entity under cursor
       const picked = this.pickEntityAtScreen(sx, sy);
       this.store.selectEntity(picked ? picked.id : null);
 
-      // If picked & unlocked & move tool active, allow immediate center drag
       if (picked && !picked.locked && this.store.getTool() === 'move') {
         this.gizmoDragging = 'move-xy';
         this.dragStartWorld = worldPt;
@@ -274,8 +424,11 @@ export class Viewport {
       this.cursorWorld = worldPt;
 
       if (this.panDragging) {
-        const dx = (ev.clientX - this.dragStartScreen.x) / world.camera.zoom;
-        const dy = (ev.clientY - this.dragStartScreen.y) / world.camera.zoom;
+        const dxScreen = ev.clientX - this.dragStartScreen.x;
+        const dyScreen = ev.clientY - this.dragStartScreen.y;
+        this.panMovedPx = Math.max(this.panMovedPx, Math.hypot(dxScreen, dyScreen));
+        const dx = dxScreen / world.camera.zoom;
+        const dy = dyScreen / world.camera.zoom;
         world.camera.setPosition(this.dragInitialCam.x - dx, this.dragInitialCam.y - dy);
         return;
       }
@@ -309,7 +462,8 @@ export class Viewport {
         } else if (this.gizmoDragging === 'move-y') {
           tr.y = snapVal(initTr.y + dy);
         } else if (this.gizmoDragging === 'rotate') {
-          const piv = world.coordinates.worldToScreen(initTr.x, initTr.y, world.camera, initTr.z);
+          const wt = this.store.services.entities.getWorldTransform(ent);
+          const piv = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
           const a0 = Math.atan2(this.dragStartScreen.y - piv.y, this.dragStartScreen.x - piv.x);
           const a1 = Math.atan2(sy - piv.y, sx - piv.x);
           tr.rotation = Number((initTr.rotation + (a1 - a0)).toFixed(3));
@@ -328,7 +482,12 @@ export class Viewport {
       this.hoveredHandle = sel && !sel.locked ? this.hitTestGizmo(sel, sx, sy) : 'none';
     });
 
-    const finishDrag = (): void => {
+    const finishDrag = (ev?: PointerEvent): void => {
+      if (this.panDragging && this.panRightButton && this.panMovedPx < 5 && ev) {
+        const rect = overlay.getBoundingClientRect();
+        this.openContextMenu(ev.clientX, ev.clientY, ev.clientX - rect.left, ev.clientY - rect.top);
+      }
+
       if (this.gizmoDragging !== 'none' && this.dragInitialEntity) {
         const ent = this.store.getSelectedEntity();
         const tr = ent?.getComponent<TransformComponent>('transform');
@@ -369,13 +528,14 @@ export class Viewport {
         }
       }
       this.panDragging = false;
+      this.panRightButton = false;
       this.tilePainting = false;
       this.gizmoDragging = 'none';
       this.dragInitialEntity = null;
     };
 
-    overlay.addEventListener('pointerup', finishDrag);
-    overlay.addEventListener('pointercancel', finishDrag);
+    overlay.addEventListener('pointerup', (ev) => finishDrag(ev));
+    overlay.addEventListener('pointercancel', () => finishDrag());
   }
 
   private handleKeyDown = (ev: KeyboardEvent): void => {
@@ -411,10 +571,10 @@ export class Viewport {
 
     for (const ent of entities) {
       if (!ent.visible) continue;
-      const tr = ent.getComponent<TransformComponent>('transform');
-      if (!tr) continue;
+      if (!ent.hasComponent('transform')) continue;
+      const wt = this.store.services.entities.getWorldTransform(ent);
       const spr = ent.getComponent<SpriteComponent>('sprite');
-      const screen = world.coordinates.worldToScreen(tr.x, tr.y, world.camera, tr.z);
+      const screen = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
       const pixiSpr = this.store.services.renderSync.getSpriteForEntity(ent.id);
 
       const w = (pixiSpr ? Math.abs(pixiSpr.width) : 44) * world.camera.zoom;
@@ -428,7 +588,7 @@ export class Viewport {
       const bottom = top + h + 12;
 
       if (sx >= left && sx <= right && sy >= top && sy <= bottom) {
-        const z = pixiSpr?.zIndex ?? tr.y;
+        const z = pixiSpr?.zIndex ?? wt.y;
         if (!best || z >= best.z) {
           best = { entity: ent, z };
         }
@@ -438,10 +598,10 @@ export class Viewport {
   }
 
   private hitTestGizmo(entity: Entity, sx: number, sy: number): GizmoHandle {
-    const tr = entity.getComponent<TransformComponent>('transform');
-    if (!tr) return 'none';
+    if (!entity.hasComponent('transform')) return 'none';
+    const wt = this.store.services.entities.getWorldTransform(entity);
     const world = this.store.services.world;
-    const p = world.coordinates.worldToScreen(tr.x, tr.y, world.camera, tr.z);
+    const p = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
     const tool: EditorTool = this.store.getTool();
 
     if (tool === 'move') {
@@ -623,9 +783,9 @@ export class Viewport {
       const r = rows[i];
       if (!r) continue;
       const ent = this.store.services.entities.getEntity(r.entityId);
-      const tr = ent?.getComponent<TransformComponent>('transform');
-      if (!tr) continue;
-      const p = world.coordinates.worldToScreen(tr.x, tr.y, cam, tr.z);
+      if (!ent || !ent.hasComponent('transform')) continue;
+      const wt = this.store.services.entities.getWorldTransform(ent);
+      const p = world.coordinates.worldToScreen(wt.x, wt.y, cam, wt.z);
       ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
       ctx.beginPath();
       ctx.moveTo(p.x - 18, p.y);
@@ -641,16 +801,32 @@ export class Viewport {
   }
 
   private drawSelectionAndGizmo(ctx: CanvasRenderingContext2D, entity: Entity): void {
-    const tr = entity.getComponent<TransformComponent>('transform');
-    if (!tr) return;
+    if (!entity.hasComponent('transform')) return;
+    const wt = this.store.services.entities.getWorldTransform(entity);
     const world = this.store.services.world;
-    const p = world.coordinates.worldToScreen(tr.x, tr.y, world.camera, tr.z);
+    const p = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
     const spr = entity.getComponent<SpriteComponent>('sprite');
     const depth = entity.getComponent<DepthComponent>('depth');
     const pixiSpr = this.store.services.renderSync.getSpriteForEntity(entity.id);
 
     ctx.save();
-    // Sprite selection bounding box
+
+    if (entity.parentId !== null) {
+      const parentEnt = this.store.services.entities.getEntity(entity.parentId);
+      if (parentEnt) {
+        const pWt = this.store.services.entities.getWorldTransform(parentEnt);
+        const pp = world.coordinates.worldToScreen(pWt.x, pWt.y, world.camera, pWt.z);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(pp.x, pp.y);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
     const w = (pixiSpr ? Math.abs(pixiSpr.width) : 44) * world.camera.zoom;
     const h = (pixiSpr ? Math.abs(pixiSpr.height) : 44) * world.camera.zoom;
     const ax = spr?.anchorX ?? 0.5;
@@ -664,7 +840,6 @@ export class Viewport {
     ctx.strokeRect(left, top, w, h);
     ctx.setLineDash([]);
 
-    // Depth sort baseline tick
     if (depth) {
       ctx.strokeStyle = 'rgba(59, 130, 246, 0.45)';
       ctx.beginPath();
@@ -680,7 +855,6 @@ export class Viewport {
 
     const tool = this.store.getTool();
     if (tool === 'move') {
-      // X axis (Red)
       ctx.strokeStyle = this.hoveredHandle === 'move-x' ? '#fca5a5' : '#ef4444';
       ctx.fillStyle = ctx.strokeStyle;
       ctx.lineWidth = 2;
@@ -695,7 +869,6 @@ export class Viewport {
       ctx.closePath();
       ctx.fill();
 
-      // Y axis (Green)
       ctx.strokeStyle = this.hoveredHandle === 'move-y' ? '#86efac' : '#22c55e';
       ctx.fillStyle = ctx.strokeStyle;
       ctx.beginPath();
@@ -709,7 +882,6 @@ export class Viewport {
       ctx.closePath();
       ctx.fill();
 
-      // Center free-move square
       ctx.fillStyle = this.hoveredHandle === 'move-xy' ? '#93c5fd' : '#3b82f6';
       ctx.fillRect(p.x - 6, p.y - 6, 12, 12);
       ctx.strokeStyle = '#ffffff';
@@ -721,8 +893,8 @@ export class Viewport {
       ctx.beginPath();
       ctx.arc(p.x, p.y, 42, 0, Math.PI * 2);
       ctx.stroke();
-      const hx = p.x + Math.cos(tr.rotation) * 42;
-      const hy = p.y + Math.sin(tr.rotation) * 42;
+      const hx = p.x + Math.cos(wt.rotation) * 42;
+      const hy = p.y + Math.sin(wt.rotation) * 42;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(hx, hy);
@@ -747,6 +919,7 @@ export class Viewport {
 
   unmount(): void {
     this.unsubStore?.();
+    document.removeEventListener('click', this.closeContextMenuOnDocClick);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
   }
@@ -756,4 +929,8 @@ function isTypingInInput(ev: KeyboardEvent): boolean {
   const t = ev.target as HTMLElement | null;
   if (!t) return false;
   return t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT';
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

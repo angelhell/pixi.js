@@ -1,4 +1,4 @@
-import { Graphics, Sprite, Texture } from 'pixi.js';
+import { Graphics, Sprite } from 'pixi.js';
 import { IRenderBackend } from '../../rendering/Renderer';
 import { RenderLayerId } from '../../rendering/RenderLayers';
 import { DepthSortable } from '../../world/DepthSorter';
@@ -9,7 +9,6 @@ import {
   AnimationComponent,
   DepthComponent,
   SpriteComponent,
-  TransformComponent,
 } from '../components';
 
 export interface DepthSortDebugRow {
@@ -23,13 +22,21 @@ export interface DepthSortDebugRow {
   zIndex: number;
 }
 
+export interface MissingAssetRef {
+  entityId: number;
+  entityName: string;
+  textureKey: string;
+}
+
 export class RenderSyncSystem {
   private sprites = new Map<number, Sprite>();
   private spriteLayers = new Map<number, RenderLayerId>();
   private shadows = new Map<number, Graphics>();
   private lastDepthRows: DepthSortDebugRow[] = [];
+  private missingAssets: MissingAssetRef[] = [];
   private shadowOpacity = 0.42;
   private shadowLength = 1.0;
+  private shadowAngle = -0.58;
 
   constructor(
     private readonly entities: EntityManager,
@@ -37,9 +44,10 @@ export class RenderSyncSystem {
     private readonly world: World
   ) {}
 
-  setShadowStyle(opacity: number, length: number): void {
+  setShadowStyle(opacity: number, length: number, angleRad = this.shadowAngle): void {
     this.shadowOpacity = opacity;
     this.shadowLength = length;
+    this.shadowAngle = angleRad;
   }
 
   getSpriteForEntity(entityId: number): Sprite | undefined {
@@ -50,20 +58,25 @@ export class RenderSyncSystem {
     return this.lastDepthRows;
   }
 
+  getMissingTextureRefs(): MissingAssetRef[] {
+    return this.missingAssets;
+  }
+
   sync(): void {
     const activeEntities = this.entities.query('transform', 'sprite');
     const seenIds = new Set<number>();
     const depthItems: DepthSortable[] = [];
     const rows: DepthSortDebugRow[] = [];
+    const missing: MissingAssetRef[] = [];
 
     for (const entity of activeEntities) {
       seenIds.add(entity.id);
-      const transform = entity.getComponent<TransformComponent>('transform');
       const spriteComp = entity.getComponent<SpriteComponent>('sprite');
       const depth = entity.getComponent<DepthComponent>('depth');
       const anim = entity.getComponent<AnimationComponent>('animation');
-      if (!transform || !spriteComp) continue;
+      if (!spriteComp) continue;
 
+      const worldTr = this.entities.getWorldTransform(entity);
       const pixiSprite = this.ensureSprite(entity, spriteComp);
       if (!pixiSprite) continue;
 
@@ -73,26 +86,33 @@ export class RenderSyncSystem {
           pixiSprite.texture = frameTex;
         }
       } else {
-        const tex = this.renderer.textures.get(spriteComp.textureKey);
-        if (tex && pixiSprite.texture !== tex) {
-          pixiSprite.texture = tex;
+        const res = this.renderer.textures.getOrFallback(spriteComp.textureKey);
+        if (res.missing) {
+          missing.push({
+            entityId: entity.id,
+            entityName: entity.name,
+            textureKey: spriteComp.textureKey,
+          });
+        }
+        if (pixiSprite.texture !== res.texture) {
+          pixiSprite.texture = res.texture;
         }
       }
 
-      const projected = this.world.coordinates.project25D(transform.x, transform.y, transform.z);
+      const projected = this.world.coordinates.project25D(worldTr.x, worldTr.y, worldTr.z);
       const perspScale = depth?.perspectiveScale
         ? this.world.coordinates.computePerspectiveScale(projected.y, this.world.camera.y, 1)
         : 1;
 
       pixiSprite.visible = entity.visible;
       pixiSprite.position.set(projected.x, projected.y);
-      pixiSprite.rotation = transform.rotation;
+      pixiSprite.rotation = worldTr.rotation;
       pixiSprite.tint = spriteComp.tint;
       pixiSprite.alpha = spriteComp.alpha;
       pixiSprite.anchor.set(spriteComp.anchorX, spriteComp.anchorY);
       pixiSprite.scale.set(
-        (spriteComp.flipX ? -1 : 1) * transform.scaleX * perspScale,
-        transform.scaleY * perspScale
+        (spriteComp.flipX ? -1 : 1) * worldTr.scaleX * perspScale,
+        worldTr.scaleY * perspScale
       );
 
       const depthOffset = depth?.offset ?? 0;
@@ -102,7 +122,7 @@ export class RenderSyncSystem {
         id: entity.id,
         worldX: projected.x,
         worldY: projected.y,
-        elevationZ: transform.z,
+        elevationZ: worldTr.z,
         depthOffset,
         layerBias,
         zIndex: zKey,
@@ -115,14 +135,14 @@ export class RenderSyncSystem {
         name: entity.name,
         layer: spriteComp.layer,
         projectedY: projected.y,
-        elevationZ: transform.z,
+        elevationZ: worldTr.z,
         depthOffset,
         layerBias,
         zIndex: zKey,
       });
 
       if (depth?.castShadow) {
-        this.syncShadow(entity, projected.x, projected.y, transform.z, depth, perspScale);
+        this.syncShadow(entity, worldTr.x, worldTr.y, projected.x, worldTr.z, depth, perspScale);
       } else {
         const existingShadow = this.shadows.get(entity.id);
         if (existingShadow) {
@@ -131,7 +151,6 @@ export class RenderSyncSystem {
       }
     }
 
-    // Prune sprites for destroyed entities
     for (const [id, spr] of this.sprites.entries()) {
       if (!seenIds.has(id)) {
         spr.parent?.removeChild(spr);
@@ -150,6 +169,7 @@ export class RenderSyncSystem {
 
     rows.sort((a, b) => a.zIndex - b.zIndex);
     this.lastDepthRows = rows;
+    this.missingAssets = missing;
 
     this.world.sortDepthLayer(depthItems, this.renderer.getLayer('world25D'));
     this.renderer.getLayer('foreground').sortableChildren = true;
@@ -170,8 +190,8 @@ export class RenderSyncSystem {
       return existing;
     }
 
-    const texture = this.renderer.textures.get(spriteComp.textureKey) ?? Texture.WHITE;
-    const spr = new Sprite(texture);
+    const res = this.renderer.textures.getOrFallback(spriteComp.textureKey);
+    const spr = new Sprite(res.texture);
     spr.label = `entity:${entity.id}:${entity.name}`;
     spr.anchor.set(spriteComp.anchorX, spriteComp.anchorY);
     this.renderer.getLayer(spriteComp.layer).addChild(spr);
@@ -182,8 +202,9 @@ export class RenderSyncSystem {
 
   private syncShadow(
     entity: Entity,
+    worldX: number,
+    worldY: number,
     groundX: number,
-    _groundY: number,
     elevationZ: number,
     depth: DepthComponent,
     perspScale: number
@@ -195,13 +216,19 @@ export class RenderSyncSystem {
       this.shadows.set(entity.id, shadow);
     }
 
+    const dirX = Math.cos(this.shadowAngle) * 10 * (this.shadowLength - 0.5);
+    const dirY = Math.sin(this.shadowAngle) * 3.5 * (this.shadowLength - 0.5);
+
     shadow.clear();
-    shadow.ellipse(0, 0, depth.shadowRadiusX * this.shadowLength, depth.shadowRadiusY);
-    shadow.fill({ color: 0x050810, alpha: 1 });
+    // Soft outer directional penumbra
+    shadow.ellipse(dirX, dirY, depth.shadowRadiusX * this.shadowLength * 1.15, depth.shadowRadiusY * 1.18);
+    shadow.fill({ color: 0x04070e, alpha: 0.45 });
+    // Core contact shadow
+    shadow.ellipse(dirX * 0.4, dirY * 0.4, depth.shadowRadiusX * (0.72 + this.shadowLength * 0.28), depth.shadowRadiusY);
+    shadow.fill({ color: 0x04070e, alpha: 0.9 });
 
     const shrink = Math.max(0.45, 1 - elevationZ * 0.004);
-    const tr = entity.getComponent<TransformComponent>('transform');
-    const groundProj = this.world.coordinates.project25D(tr?.x ?? 0, tr?.y ?? 0, 0);
+    const groundProj = this.world.coordinates.project25D(worldX, worldY, 0);
     shadow.visible = entity.visible;
     shadow.position.set(groundX, groundProj.y + 2);
     shadow.scale.set(perspScale * shrink, perspScale * shrink);
@@ -219,5 +246,6 @@ export class RenderSyncSystem {
     this.spriteLayers.clear();
     this.shadows.clear();
     this.lastDepthRows = [];
+    this.missingAssets = [];
   }
 }

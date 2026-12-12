@@ -4,6 +4,8 @@ import moonstoneSkyUrl from '../assets/images/moonstone_twilight_sky_17970342216
 import citadelSkyUrl from '../assets/images/citadel_golden_sky_1797034221858.jpg';
 import mossGroundUrl from '../assets/images/mossy_sanctuary_ground_1797034220469.jpg';
 import cobbleGroundUrl from '../assets/images/carved_courtyard_cobble_1797034221261.jpg';
+import runicGroundUrl from '../assets/images/ancient_ruin_stone_wall_1797036347072.jpg';
+import waterPoolUrl from '../assets/images/moonlit_water_pool_1797036347379.jpg';
 
 export function registerDemoManifestAssets(assets: AssetManager): void {
   assets.registerManifest({
@@ -37,6 +39,13 @@ export function registerDemoManifestAssets(assets: AssetManager): void {
         group: 'terrain-tiles',
         metadata: { role: 'ground' },
       },
+      {
+        id: 'ground_runic',
+        kind: 'texture',
+        src: runicGroundUrl,
+        group: 'terrain-tiles',
+        metadata: { role: 'ground-sanctum' },
+      },
     ],
   });
 }
@@ -44,16 +53,17 @@ export function registerDemoManifestAssets(assets: AssetManager): void {
 export async function generateProceduralDemoAssets(assets: AssetManager): Promise<void> {
   if (typeof document === 'undefined') return;
 
-  // 1. Hero multi-frame sprite sheet (64x80 per frame, 4x4 grid = 256x320)
   const { canvas: heroCanvas, sheet: heroSheet } = createHeroSpriteSheet();
   assets.registerGeneratedAtlas('hero', heroCanvas, heroSheet, 'characters', {
     role: 'player',
     frameSize: '64x80',
   });
 
-  // 2. Stylized foliage & foreground nature props
-  assets.registerGeneratedTexture('elder_tree', createTreeCanvas(164, 212), 'foliage', {
+  assets.registerGeneratedTexture('elder_tree', createTreeCanvas(172, 224), 'foliage', {
     kind: 'foliage',
+  });
+  assets.registerGeneratedTexture('moss_boulder', createMossBoulderCanvas(94, 68), 'foliage', {
+    kind: 'rock',
   });
   assets.registerGeneratedTexture('fern_cluster', createFernCanvas(76, 56), 'foliage', {
     kind: 'foliage',
@@ -62,16 +72,17 @@ export async function generateProceduralDemoAssets(assets: AssetManager): Promis
     kind: 'bioluminescent',
   });
 
-  // 3. Carved moonstone ruin architecture
-  assets.registerGeneratedTexture('ruin_pillar', createRuinPillarCanvas(84, 148), 'architecture', {
+  assets.registerGeneratedTexture('ruin_pillar', createRuinPillarCanvas(88, 152), 'architecture', {
     kind: 'architecture',
   });
-  assets.registerGeneratedTexture('stone_arch', createStoneArchCanvas(172, 168), 'architecture', {
+  assets.registerGeneratedTexture('stone_arch', createStoneArchCanvas(178, 174), 'architecture', {
     kind: 'architecture',
   });
 
-  // 4. Lighting fixtures & arcane shrines
   assets.registerGeneratedTexture('lantern_post', createLanternCanvas(64, 128), 'lighting-props', {
+    kind: 'light-fixture',
+  });
+  assets.registerGeneratedTexture('brazier_bowl', createBrazierCanvas(72, 92), 'lighting-props', {
     kind: 'light-fixture',
   });
   assets.registerGeneratedTexture('shrine_dormant', createShrineCanvas(98, 126, false), 'interactive', {
@@ -81,23 +92,32 @@ export async function generateProceduralDemoAssets(assets: AssetManager): Promis
     state: 'awakened',
   });
 
-  // 5. Isometric 2:1 extruded painterly tiles textured from our generated terrain images
-  const [mossImg, cobbleImg] = await Promise.all([
+  const [mossImg, cobbleImg, runicImg, waterImg] = await Promise.all([
     loadImageSafe(mossGroundUrl),
     loadImageSafe(cobbleGroundUrl),
+    loadImageSafe(runicGroundUrl),
+    loadImageSafe(waterPoolUrl),
   ]);
+
   assets.registerGeneratedTexture('iso_stone', createIsoTileCanvas(128, 86, 'stone', cobbleImg), 'terrain-iso');
   assets.registerGeneratedTexture('iso_moss', createIsoTileCanvas(128, 86, 'moss', mossImg), 'terrain-iso');
+  assets.registerGeneratedTexture('iso_runic', createIsoTileCanvas(128, 86, 'runic', runicImg), 'terrain-iso');
 
-  // 6. Parallax atmospheric ridge layers
+  assets.registerGeneratedTexture('ground_water', createWaterTileCanvas(256, 256, waterImg), 'terrain-tiles', {
+    role: 'water-tile',
+  });
+  assets.registerGeneratedTexture('water_pool', createWaterPoolDecalCanvas(260, 164, waterImg), 'terrain-tiles', {
+    role: 'water-decal',
+  });
+
   assets.registerGeneratedTexture(
     'parallax_ridges',
-    createParallaxRidgeCanvas(1280, 280, '#102138', 0.88),
+    createParallaxRidgeCanvas(1280, 280),
     'environment-sky'
   );
   assets.registerGeneratedTexture(
     'parallax_treeline',
-    createParallaxTreeLineCanvas(1280, 260, '#0a1626'),
+    createParallaxTreeLineCanvas(1280, 260),
     'environment-sky'
   );
 }
@@ -120,6 +140,21 @@ function createCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: C
     throw new Error('2D canvas context unavailable.');
   }
   return { canvas, ctx };
+}
+
+function applyStoneGrain(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, seed = 17): void {
+  let s = seed;
+  const rand = (): number => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+  for (let i = 0; i < 65; i++) {
+    const gx = x + rand() * w;
+    const gy = y + rand() * h;
+    const r = 0.8 + rand() * 1.8;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(10,14,22,0.16)';
+    ctx.fillRect(gx, gy, r, r);
+  }
 }
 
 function createHeroSpriteSheet(): { canvas: HTMLCanvasElement; sheet: SpriteSheetJSON } {
@@ -149,7 +184,6 @@ function createHeroSpriteSheet(): { canvas: HTMLCanvasElement; sheet: SpriteShee
     ctx.translate(ox, oy + opts.bobY);
     ctx.rotate(opts.lean);
 
-    // Legs & Boots
     ctx.lineCap = 'round';
     ctx.lineWidth = 4.6;
     ctx.strokeStyle = '#1e293b';
@@ -166,11 +200,9 @@ function createHeroSpriteSheet(): { canvas: HTMLCanvasElement; sheet: SpriteShee
     ctx.ellipse(5 + opts.legSwing * 7, -2, 4.4, 2.6, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Inner Tunic
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(-8, -42, 16, 25);
 
-    // Cloak / Mantle with multi-tone gradient & drape
     const cloakGrad = ctx.createLinearGradient(-10, -48, 12, -14);
     cloakGrad.addColorStop(0, '#0f766e');
     cloakGrad.addColorStop(0.55, '#115e59');
@@ -184,7 +216,6 @@ function createHeroSpriteSheet(): { canvas: HTMLCanvasElement; sheet: SpriteShee
     ctx.closePath();
     ctx.fill();
 
-    // Gold Trim & Sash
     ctx.strokeStyle = '#f59e0b';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -195,13 +226,11 @@ function createHeroSpriteSheet(): { canvas: HTMLCanvasElement; sheet: SpriteShee
     ctx.fillStyle = '#b45309';
     ctx.fillRect(-8, -28, 16, 3);
 
-    // Collar / Mantle Rim
     ctx.fillStyle = '#14b8a6';
     ctx.beginPath();
     ctx.ellipse(0, -45, 11, 5.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Head & Shadowed Face
     ctx.fillStyle = '#e2e8f0';
     ctx.beginPath();
     ctx.arc(1, -54, 7.8, 0, Math.PI * 2);
@@ -212,7 +241,6 @@ function createHeroSpriteSheet(): { canvas: HTMLCanvasElement; sheet: SpriteShee
     ctx.arc(0, -56, 7.6, Math.PI, Math.PI * 2);
     ctx.fill();
 
-    // Hood Peak with rim light
     const hoodGrad = ctx.createLinearGradient(-10, -68, 10, -50);
     hoodGrad.addColorStop(0, '#2dd4bf');
     hoodGrad.addColorStop(1, '#0f766e');
@@ -223,11 +251,9 @@ function createHeroSpriteSheet(): { canvas: HTMLCanvasElement; sheet: SpriteShee
     ctx.quadraticCurveTo(0, -57, -10, -50);
     ctx.fill();
 
-    // Glowing Arcane Eyes
     ctx.fillStyle = '#38bdf8';
     ctx.fillRect(3, -55, 3, 2);
 
-    // Lantern Staff
     ctx.save();
     ctx.translate(12, -33 - opts.staffRaise * 10);
     ctx.rotate(-0.18 + opts.staffRaise * 0.45);
@@ -238,14 +264,12 @@ function createHeroSpriteSheet(): { canvas: HTMLCanvasElement; sheet: SpriteShee
     ctx.lineTo(0, -25);
     ctx.stroke();
 
-    // Staff Brass Ring
     ctx.strokeStyle = '#f59e0b';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(0, -24, 5, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Staff Crystal Orb
     const orbR = 4.4 + opts.aura * 2.2;
     const orbGrad = ctx.createRadialGradient(0, -26, 0.5, 0, -26, orbR * 2.6);
     orbGrad.addColorStop(0, '#fef9c3');
@@ -322,57 +346,118 @@ function createTreeCanvas(w: number, h: number): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(w, h);
   const cx = w * 0.5;
 
-  // Rooted Trunk & Bark Texture
-  const trunkGrad = ctx.createLinearGradient(cx - 16, h - 85, cx + 16, h - 8);
-  trunkGrad.addColorStop(0, '#432d22');
-  trunkGrad.addColorStop(0.6, '#2a1c15');
+  const trunkGrad = ctx.createLinearGradient(cx - 18, h - 90, cx + 18, h - 8);
+  trunkGrad.addColorStop(0, '#523828');
+  trunkGrad.addColorStop(0.55, '#332219');
   trunkGrad.addColorStop(1, '#1a110d');
   ctx.fillStyle = trunkGrad;
   ctx.beginPath();
-  ctx.moveTo(cx - 18, h - 8);
-  ctx.quadraticCurveTo(cx - 10, h - 38, cx - 8, h - 98);
-  ctx.lineTo(cx + 8, h - 98);
-  ctx.quadraticCurveTo(cx + 10, h - 38, cx + 19, h - 8);
+  ctx.moveTo(cx - 21, h - 7);
+  ctx.quadraticCurveTo(cx - 11, h - 40, cx - 9, h - 104);
+  ctx.lineTo(cx + 9, h - 104);
+  ctx.quadraticCurveTo(cx + 11, h - 40, cx + 22, h - 7);
   ctx.closePath();
   ctx.fill();
 
-  // Mossy base roots
+  ctx.strokeStyle = 'rgba(20, 12, 8, 0.45)';
+  ctx.lineWidth = 1.4;
+  for (const bx of [-6, 0, 5]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + bx, h - 84);
+    ctx.quadraticCurveTo(cx + bx * 1.4, h - 42, cx + bx * 1.7, h - 12);
+    ctx.stroke();
+  }
+
   ctx.fillStyle = '#15803d';
   ctx.beginPath();
-  ctx.ellipse(cx - 12, h - 11, 10, 4.5, -0.2, 0, Math.PI * 2);
-  ctx.ellipse(cx + 12, h - 10, 9, 4, 0.2, 0, Math.PI * 2);
+  ctx.ellipse(cx - 14, h - 10, 12, 5, -0.2, 0, Math.PI * 2);
+  ctx.ellipse(cx + 14, h - 9, 10, 4.5, 0.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Layered Canopy Foliage Tiers with Depth & Rim Highlights
   const tiers = [
-    { y: h - 54, halfW: 68, tierH: 70, c1: '#0f4c4c', c2: '#07272b' },
-    { y: h - 96, halfW: 54, tierH: 64, c1: '#155e59', c2: '#0a3336' },
-    { y: h - 136, halfW: 40, tierH: 58, c1: '#1e786c', c2: '#0f4040' },
+    { y: h - 56, halfW: 72, tierH: 74, c1: '#115e59', c2: '#06262a', highlight: 'rgba(94, 234, 212, 0.2)' },
+    { y: h - 102, halfW: 58, tierH: 68, c1: '#157569', c2: '#083236', highlight: 'rgba(110, 231, 183, 0.22)' },
+    { y: h - 144, halfW: 43, tierH: 62, c1: '#1e8a77', c2: '#0e4444', highlight: 'rgba(167, 243, 208, 0.25)' },
   ];
 
   for (const t of tiers) {
-    const g = ctx.createRadialGradient(cx - 10, t.y - t.tierH * 0.45, 6, cx, t.y - 10, t.halfW * 1.15);
+    const g = ctx.createRadialGradient(cx - 14, t.y - t.tierH * 0.48, 5, cx + 4, t.y - 8, t.halfW * 1.15);
     g.addColorStop(0, t.c1);
     g.addColorStop(1, t.c2);
     ctx.fillStyle = g;
 
-    // Main bough silhouette with scalloped clusters
     ctx.beginPath();
     ctx.moveTo(cx, t.y - t.tierH);
-    ctx.bezierCurveTo(cx + t.halfW * 0.45, t.y - t.tierH * 0.55, cx + t.halfW * 0.85, t.y - 16, cx + t.halfW, t.y);
-    ctx.quadraticCurveTo(cx + t.halfW * 0.35, t.y + 12, cx, t.y + 8);
-    ctx.quadraticCurveTo(cx - t.halfW * 0.35, t.y + 12, cx - t.halfW, t.y);
-    ctx.bezierCurveTo(cx - t.halfW * 0.85, t.y - 16, cx - t.halfW * 0.45, t.y - t.tierH * 0.55, cx, t.y - t.tierH);
+    ctx.bezierCurveTo(cx + t.halfW * 0.48, t.y - t.tierH * 0.55, cx + t.halfW * 0.88, t.y - 16, cx + t.halfW, t.y);
+    ctx.quadraticCurveTo(cx + t.halfW * 0.36, t.y + 13, cx, t.y + 8);
+    ctx.quadraticCurveTo(cx - t.halfW * 0.36, t.y + 13, cx - t.halfW, t.y);
+    ctx.bezierCurveTo(cx - t.halfW * 0.88, t.y - 16, cx - t.halfW * 0.48, t.y - t.tierH * 0.55, cx, t.y - t.tierH);
     ctx.fill();
 
-    // Painterly leaf tufts & moonlit edge sheen
-    ctx.fillStyle = 'rgba(94, 234, 212, 0.16)';
+    ctx.fillStyle = t.highlight;
     for (let k = -2; k <= 2; k++) {
       ctx.beginPath();
-      ctx.ellipse(cx + k * (t.halfW * 0.32), t.y - t.tierH * 0.3 + Math.abs(k) * 8, 12, 7, k * 0.25, 0, Math.PI * 2);
+      ctx.ellipse(cx - 4 + k * (t.halfW * 0.29), t.y - t.tierH * 0.36 + Math.abs(k) * 7, 13, 7, k * 0.22, 0, Math.PI * 2);
       ctx.fill();
     }
   }
+
+  return canvas;
+}
+
+function createMossBoulderCanvas(w: number, h: number): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  const cx = w * 0.5;
+  const baseY = h - 8;
+
+  const rockGrad = ctx.createLinearGradient(12, 10, w - 12, baseY);
+  rockGrad.addColorStop(0, '#64748b');
+  rockGrad.addColorStop(0.5, '#3f4b5e');
+  rockGrad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = rockGrad;
+  ctx.beginPath();
+  ctx.moveTo(10, baseY);
+  ctx.lineTo(16, h * 0.42);
+  ctx.lineTo(cx - 12, 14);
+  ctx.lineTo(cx + 18, 18);
+  ctx.lineTo(w - 14, h * 0.48);
+  ctx.lineTo(w - 8, baseY);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
+  ctx.beginPath();
+  ctx.moveTo(16, h * 0.42);
+  ctx.lineTo(cx - 12, 14);
+  ctx.lineTo(cx + 4, h * 0.46);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.beginPath();
+  ctx.moveTo(cx + 4, h * 0.46);
+  ctx.lineTo(cx + 18, 18);
+  ctx.lineTo(w - 14, h * 0.48);
+  ctx.lineTo(w - 8, baseY);
+  ctx.lineTo(cx - 2, baseY);
+  ctx.closePath();
+  ctx.fill();
+
+  applyStoneGrain(ctx, 14, 16, w - 28, h - 26, 41);
+
+  ctx.fillStyle = '#15803d';
+  ctx.beginPath();
+  ctx.ellipse(cx - 8, 22, 16, 6, -0.18, 0, Math.PI * 2);
+  ctx.ellipse(cx + 14, h * 0.48, 10, 5, 0.22, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 10, h * 0.56);
+  ctx.lineTo(cx - 2, h * 0.72);
+  ctx.lineTo(cx + 6, h * 0.68);
+  ctx.stroke();
 
   return canvas;
 }
@@ -384,18 +469,19 @@ function createFernCanvas(w: number, h: number): HTMLCanvasElement {
 
   for (let i = -3; i <= 3; i++) {
     const ang = i * 0.28;
-    const len = 34 - Math.abs(i) * 3.5;
+    const len = 35 - Math.abs(i) * 3.5;
     ctx.save();
     ctx.translate(cx, by);
     ctx.rotate(ang);
     const g = ctx.createLinearGradient(0, 0, 0, -len);
     g.addColorStop(0, '#064e3b');
+    g.addColorStop(0.5, '#0d9488');
     g.addColorStop(1, '#34d399');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(-7, -len * 0.55, 0, -len);
-    ctx.quadraticCurveTo(7, -len * 0.55, 0, 0);
+    ctx.quadraticCurveTo(-7.5, -len * 0.55, 0, -len);
+    ctx.quadraticCurveTo(7.5, -len * 0.55, 0, 0);
     ctx.fill();
     ctx.restore();
   }
@@ -405,23 +491,23 @@ function createFernCanvas(w: number, h: number): HTMLCanvasElement {
 function createMushroomClusterCanvas(w: number, h: number): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(w, h);
   const caps = [
-    { x: w * 0.35, y: h - 18, r: 10 },
-    { x: w * 0.56, y: h - 26, r: 13 },
-    { x: w * 0.72, y: h - 14, r: 8 },
+    { x: w * 0.34, y: h - 18, r: 10 },
+    { x: w * 0.56, y: h - 27, r: 13.5 },
+    { x: w * 0.73, y: h - 14, r: 8.5 },
   ];
   for (const m of caps) {
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(m.x - 2.5, m.y, 5, h - 6 - m.y);
-    const glow = ctx.createRadialGradient(m.x, m.y, 1, m.x, m.y, m.r * 1.8);
-    glow.addColorStop(0, 'rgba(56, 189, 248, 0.55)');
+    const glow = ctx.createRadialGradient(m.x, m.y, 1, m.x, m.y, m.r * 2);
+    glow.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
     glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(m.x, m.y, m.r * 1.8, 0, Math.PI * 2);
+    ctx.arc(m.x, m.y, m.r * 2, 0, Math.PI * 2);
     ctx.fill();
 
     const capG = ctx.createLinearGradient(m.x - m.r, m.y - m.r, m.x + m.r, m.y);
-    capG.addColorStop(0, '#67e8f9');
+    capG.addColorStop(0, '#a5f3fc');
     capG.addColorStop(1, '#0284c7');
     ctx.fillStyle = capG;
     ctx.beginPath();
@@ -435,54 +521,51 @@ function createRuinPillarCanvas(w: number, h: number): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(w, h);
   const cx = w * 0.5;
 
-  // Stepped Plinth
   ctx.fillStyle = '#1e293b';
-  ctx.fillRect(cx - 28, h - 20, 56, 14);
+  ctx.fillRect(cx - 29, h - 20, 58, 14);
   ctx.fillStyle = '#475569';
-  ctx.fillRect(cx - 30, h - 25, 60, 7);
+  ctx.fillRect(cx - 31, h - 26, 62, 7);
 
-  // Fluted Column Shaft
-  const shaftGrad = ctx.createLinearGradient(cx - 20, 20, cx + 20, h - 24);
+  const shaftGrad = ctx.createLinearGradient(cx - 22, 18, cx + 22, h - 24);
   shaftGrad.addColorStop(0, '#94a3b8');
   shaftGrad.addColorStop(0.45, '#475569');
   shaftGrad.addColorStop(1, '#1e293b');
   ctx.fillStyle = shaftGrad;
   ctx.beginPath();
-  ctx.moveTo(cx - 19, h - 25);
-  ctx.lineTo(cx - 17, 26);
-  ctx.lineTo(cx + 2, 16);
-  ctx.lineTo(cx + 17, 22);
-  ctx.lineTo(cx + 19, h - 25);
+  ctx.moveTo(cx - 20, h - 26);
+  ctx.lineTo(cx - 18, 26);
+  ctx.lineTo(cx + 2, 14);
+  ctx.lineTo(cx + 18, 22);
+  ctx.lineTo(cx + 20, h - 26);
   ctx.closePath();
   ctx.fill();
 
-  // Vertical Stone Fluting
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  applyStoneGrain(ctx, cx - 18, 24, 36, h - 52, 73);
+
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.38)';
   ctx.lineWidth = 1.5;
-  for (const fx of [-8, 0, 8]) {
+  for (const fx of [-9, 0, 9]) {
     ctx.beginPath();
-    ctx.moveTo(cx + fx, 30);
+    ctx.moveTo(cx + fx, 29);
     ctx.lineTo(cx + fx, h - 28);
     ctx.stroke();
   }
 
-  // Moss Overgrowth
   ctx.fillStyle = '#15803d';
   ctx.beginPath();
-  ctx.ellipse(cx - 10, h - 27, 11, 5, 0.1, 0, Math.PI * 2);
-  ctx.ellipse(cx + 10, 48, 7, 13, -0.2, 0, Math.PI * 2);
+  ctx.ellipse(cx - 11, h - 27, 11, 5, 0.1, 0, Math.PI * 2);
+  ctx.ellipse(cx + 11, 48, 7, 13, -0.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Arcane Etched Rune
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(cx, 40);
-  ctx.lineTo(cx, 78);
+  ctx.lineTo(cx, 80);
   ctx.moveTo(cx - 7, 54);
   ctx.lineTo(cx + 7, 54);
-  ctx.moveTo(cx - 5, 66);
-  ctx.lineTo(cx + 5, 66);
+  ctx.moveTo(cx - 5, 67);
+  ctx.lineTo(cx + 5, 67);
   ctx.stroke();
 
   return canvas;
@@ -492,33 +575,44 @@ function createStoneArchCanvas(w: number, h: number): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(w, h);
   const cx = w * 0.5;
   const g = ctx.createLinearGradient(0, 12, w, h);
-  g.addColorStop(0, '#64748b');
+  g.addColorStop(0, '#74859d');
+  g.addColorStop(0.55, '#475569');
   g.addColorStop(1, '#1e293b');
   ctx.fillStyle = g;
 
-  // Left & Right Pillars
-  ctx.fillRect(20, 48, 28, h - 56);
-  ctx.fillRect(w - 48, 48, 28, h - 56);
+  ctx.fillRect(20, 48, 29, h - 56);
+  ctx.fillRect(w - 49, 48, 29, h - 56);
 
-  // Archway Crown
   ctx.beginPath();
-  ctx.arc(cx, 62, 66, Math.PI, 0, false);
-  ctx.lineTo(w - 20, 62);
-  ctx.arc(cx, 62, 38, 0, Math.PI, true);
+  ctx.arc(cx, 64, 68, Math.PI, 0, false);
+  ctx.lineTo(w - 20, 64);
+  ctx.arc(cx, 64, 39, 0, Math.PI, true);
   ctx.closePath();
   ctx.fill();
 
-  // Moss & Keystone Rune
-  ctx.fillStyle = '#166534';
+  applyStoneGrain(ctx, 20, 16, w - 40, h - 30, 91);
+
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.4)';
+  ctx.lineWidth = 1.5;
+  for (const y of [86, 122]) {
+    ctx.beginPath();
+    ctx.moveTo(20, y);
+    ctx.lineTo(49, y);
+    ctx.moveTo(w - 49, y);
+    ctx.lineTo(w - 20, y);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#15803d';
   ctx.beginPath();
   ctx.ellipse(36, 56, 14, 7, 0.3, 0, Math.PI * 2);
-  ctx.ellipse(w - 38, 92, 11, 6, -0.2, 0, Math.PI * 2);
+  ctx.ellipse(w - 38, 94, 11, 6, -0.2, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(cx, 22, 6, 0, Math.PI * 2);
+  ctx.arc(cx, 22, 6.5, 0, Math.PI * 2);
   ctx.stroke();
 
   return canvas;
@@ -528,13 +622,11 @@ function createLanternCanvas(w: number, h: number): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(w, h);
   const cx = w * 0.5;
 
-  // Wrought Iron Post & Base
   ctx.fillStyle = '#1e293b';
   ctx.fillRect(cx - 3.5, 28, 7, h - 36);
   ctx.fillStyle = '#334155';
   ctx.fillRect(cx - 12, h - 13, 24, 8);
 
-  // Curved Bracket
   ctx.strokeStyle = '#1e293b';
   ctx.lineWidth = 4;
   ctx.beginPath();
@@ -552,13 +644,65 @@ function createLanternCanvas(w: number, h: number): HTMLCanvasElement {
   ctx.closePath();
   ctx.fill();
 
-  const glow = ctx.createRadialGradient(lx, 42, 1, lx, 42, 14);
+  const glow = ctx.createRadialGradient(lx, 42, 1, lx, 42, 15);
   glow.addColorStop(0, '#fef9c3');
   glow.addColorStop(0.55, '#f59e0b');
   glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(lx, 42, 14, 0, Math.PI * 2);
+  ctx.arc(lx, 42, 15, 0, Math.PI * 2);
+  ctx.fill();
+
+  return canvas;
+}
+
+function createBrazierCanvas(w: number, h: number): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  const cx = w * 0.5;
+
+  const baseGrad = ctx.createLinearGradient(cx - 18, h - 42, cx + 18, h - 6);
+  baseGrad.addColorStop(0, '#64748b');
+  baseGrad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = baseGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx - 19, h - 8);
+  ctx.lineTo(cx - 12, h - 42);
+  ctx.lineTo(cx + 12, h - 42);
+  ctx.lineTo(cx + 19, h - 8);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.ellipse(cx, h - 44, 24, 10, 0, 0, Math.PI);
+  ctx.fill();
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.ellipse(cx, h - 44, 24, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const fireGlow = ctx.createRadialGradient(cx, h - 54, 2, cx, h - 54, 26);
+  fireGlow.addColorStop(0, '#fef08a');
+  fireGlow.addColorStop(0.45, 'rgba(249, 115, 22, 0.85)');
+  fireGlow.addColorStop(1, 'rgba(249, 115, 22, 0)');
+  ctx.fillStyle = fireGlow;
+  ctx.beginPath();
+  ctx.arc(cx, h - 54, 26, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fb923c';
+  ctx.beginPath();
+  ctx.moveTo(cx - 11, h - 45);
+  ctx.quadraticCurveTo(cx - 5, h - 76, cx, h - 80);
+  ctx.quadraticCurveTo(cx + 6, h - 74, cx + 11, h - 45);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, h - 46);
+  ctx.quadraticCurveTo(cx, h - 66, cx + 5, h - 46);
+  ctx.closePath();
   ctx.fill();
 
   return canvas;
@@ -568,13 +712,12 @@ function createShrineCanvas(w: number, h: number, lit: boolean): HTMLCanvasEleme
   const { canvas, ctx } = createCanvas(w, h);
   const cx = w * 0.5;
 
-  // Circular Stone Dais
   ctx.fillStyle = '#1e293b';
   ctx.beginPath();
   ctx.ellipse(cx, h - 14, 38, 15, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = lit ? 'rgba(56, 189, 248, 0.7)' : 'rgba(100, 116, 139, 0.35)';
+  ctx.strokeStyle = lit ? 'rgba(56, 189, 248, 0.78)' : 'rgba(100, 116, 139, 0.35)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.ellipse(cx, h - 15, 30, 11, 0, 0, Math.PI * 2);
@@ -588,16 +731,15 @@ function createShrineCanvas(w: number, h: number, lit: boolean): HTMLCanvasEleme
   ctx.fillStyle = '#94a3b8';
   ctx.fillRect(cx - 27, h - 59, 54, 7);
 
-  // Floating Crystal Obelisk
   const crystalTop = 14;
   const crystalBot = h - 66;
   if (lit) {
-    const aura = ctx.createRadialGradient(cx, (crystalTop + crystalBot) * 0.5, 2, cx, (crystalTop + crystalBot) * 0.5, 34);
-    aura.addColorStop(0, 'rgba(56, 189, 248, 0.55)');
+    const aura = ctx.createRadialGradient(cx, (crystalTop + crystalBot) * 0.5, 2, cx, (crystalTop + crystalBot) * 0.5, 36);
+    aura.addColorStop(0, 'rgba(56, 189, 248, 0.6)');
     aura.addColorStop(1, 'rgba(56, 189, 248, 0)');
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(cx, (crystalTop + crystalBot) * 0.5, 34, 0, Math.PI * 2);
+    ctx.arc(cx, (crystalTop + crystalBot) * 0.5, 36, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -627,10 +769,74 @@ function createShrineCanvas(w: number, h: number, lit: boolean): HTMLCanvasEleme
   return canvas;
 }
 
+function createWaterTileCanvas(w: number, h: number, waterImg: HTMLImageElement | null): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  if (waterImg && waterImg.width > 0 && waterImg.height > 0) {
+    // Crop the lower-center submerged stone & ripple water surface (avoiding sky/trees at top)
+    const sx = Math.floor(waterImg.width * 0.14);
+    const sy = Math.floor(waterImg.height * 0.48);
+    const sw = Math.floor(waterImg.width * 0.72);
+    const sh = Math.floor(waterImg.height * 0.48);
+    ctx.drawImage(waterImg, sx, sy, sw, sh, 0, 0, w, h);
+    ctx.fillStyle = 'rgba(8, 47, 73, 0.22)';
+    ctx.fillRect(0, 0, w, h);
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#0c4a6e');
+    grad.addColorStop(1, '#082f49');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  return canvas;
+}
+
+function createWaterPoolDecalCanvas(w: number, h: number, waterImg: HTMLImageElement | null): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+
+  // Stone basin rim
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, w * 0.46, h * 0.44, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Inner clipped water pool
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, w * 0.41, h * 0.37, 0, 0, Math.PI * 2);
+  ctx.clip();
+  if (waterImg && waterImg.width > 0 && waterImg.height > 0) {
+    const sx = Math.floor(waterImg.width * 0.12);
+    const sy = Math.floor(waterImg.height * 0.48);
+    const sw = Math.floor(waterImg.width * 0.76);
+    const sh = Math.floor(waterImg.height * 0.48);
+    ctx.drawImage(waterImg, sx, sy, sw, sh, 0, 0, w, h);
+  } else {
+    ctx.fillStyle = '#0c4a6e';
+    ctx.fillRect(0, 0, w, h);
+  }
+  const sheen = ctx.createRadialGradient(cx - 24, cy - 12, 8, cx, cy, w * 0.42);
+  sheen.addColorStop(0, 'rgba(125, 211, 252, 0.26)');
+  sheen.addColorStop(1, 'rgba(8, 47, 73, 0.35)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+
+  // Soft cyan shoreline highlight
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.38)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, w * 0.41, h * 0.37, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  return canvas;
+}
+
 function createIsoTileCanvas(
   w: number,
   h: number,
-  variant: 'stone' | 'moss',
+  variant: 'stone' | 'moss' | 'runic',
   textureImg: HTMLImageElement | null
 ): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(w, h);
@@ -638,7 +844,6 @@ function createIsoTileCanvas(
   const topH = 64;
   const depth = 18;
 
-  // Top diamond
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(cx, 2);
@@ -650,16 +855,20 @@ function createIsoTileCanvas(
 
   if (textureImg) {
     ctx.drawImage(textureImg, 0, 0, w, topH + 8);
-    ctx.fillStyle = variant === 'stone' ? 'rgba(30, 41, 59, 0.2)' : 'rgba(6, 78, 59, 0.22)';
+    ctx.fillStyle =
+      variant === 'stone'
+        ? 'rgba(30, 41, 59, 0.2)'
+        : variant === 'runic'
+        ? 'rgba(14, 116, 144, 0.14)'
+        : 'rgba(6, 78, 59, 0.22)';
     ctx.fillRect(0, 0, w, topH + 8);
   } else {
-    ctx.fillStyle = variant === 'stone' ? '#334155' : '#164e45';
+    ctx.fillStyle = variant === 'stone' ? '#334155' : variant === 'runic' ? '#1e293b' : '#164e45';
     ctx.fillRect(0, 0, w, topH + 8);
   }
   ctx.restore();
 
-  // Left extruded bevel
-  ctx.fillStyle = variant === 'stone' ? '#1e293b' : '#0f3632';
+  ctx.fillStyle = variant === 'stone' ? '#1e293b' : variant === 'runic' ? '#172554' : '#0f3632';
   ctx.beginPath();
   ctx.moveTo(2, topH * 0.5 + 2);
   ctx.lineTo(cx, topH + 2);
@@ -668,8 +877,7 @@ function createIsoTileCanvas(
   ctx.closePath();
   ctx.fill();
 
-  // Right extruded bevel
-  ctx.fillStyle = variant === 'stone' ? '#0f172a' : '#092322';
+  ctx.fillStyle = variant === 'stone' ? '#0f172a' : variant === 'runic' ? '#0f172a' : '#092322';
   ctx.beginPath();
   ctx.moveTo(w - 2, topH * 0.5 + 2);
   ctx.lineTo(cx, topH + 2);
@@ -678,7 +886,12 @@ function createIsoTileCanvas(
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = variant === 'stone' ? 'rgba(148, 163, 184, 0.4)' : 'rgba(94, 234, 212, 0.3)';
+  ctx.strokeStyle =
+    variant === 'stone'
+      ? 'rgba(148, 163, 184, 0.4)'
+      : variant === 'runic'
+      ? 'rgba(56, 189, 248, 0.48)'
+      : 'rgba(94, 234, 212, 0.3)';
   ctx.lineWidth = 1.25;
   ctx.beginPath();
   ctx.moveTo(2, topH * 0.5 + 2);
@@ -689,14 +902,16 @@ function createIsoTileCanvas(
   return canvas;
 }
 
-function createParallaxRidgeCanvas(w: number, h: number, color: string, alpha: number): HTMLCanvasElement {
+function createParallaxRidgeCanvas(w: number, h: number): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(w, h);
-  ctx.fillStyle = color;
-  ctx.globalAlpha = alpha;
+  const grad = ctx.createLinearGradient(0, 30, 0, h);
+  grad.addColorStop(0, 'rgba(30, 58, 95, 0.85)');
+  grad.addColorStop(1, 'rgba(11, 22, 38, 0.94)');
+  ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(0, h);
-  for (let x = 0; x <= w; x += 64) {
-    const peak = h * 0.35 + Math.sin(x * 0.008) * 55 + Math.cos(x * 0.021) * 28;
+  for (let x = 0; x <= w; x += 48) {
+    const peak = h * 0.32 + Math.sin(x * 0.008) * 52 + Math.cos(x * 0.021) * 26;
     ctx.lineTo(x, peak);
   }
   ctx.lineTo(w, h);
@@ -705,17 +920,20 @@ function createParallaxRidgeCanvas(w: number, h: number, color: string, alpha: n
   return canvas;
 }
 
-function createParallaxTreeLineCanvas(w: number, h: number, color: string): HTMLCanvasElement {
+function createParallaxTreeLineCanvas(w: number, h: number): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(w, h);
-  ctx.fillStyle = color;
+  const grad = ctx.createLinearGradient(0, 60, 0, h);
+  grad.addColorStop(0, '#0f2338');
+  grad.addColorStop(1, '#07111e');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, h - 32, w, 32);
 
-  for (let x = 20; x < w; x += 48) {
-    const treeH = 90 + ((x * 19) % 80);
+  for (let x = 20; x < w; x += 44) {
+    const treeH = 85 + ((x * 19) % 85);
     ctx.beginPath();
     ctx.moveTo(x, h - treeH);
-    ctx.lineTo(x + 26, h - 28);
-    ctx.lineTo(x - 26, h - 28);
+    ctx.lineTo(x + 25, h - 28);
+    ctx.lineTo(x - 25, h - 28);
     ctx.closePath();
     ctx.fill();
   }

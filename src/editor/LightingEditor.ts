@@ -35,7 +35,16 @@ export class LightingEditor {
     this.container.innerHTML = `
       <div class="grid grid-cols-3 h-full overflow-hidden divide-x divide-[var(--pf-border)]">
         <div class="p-2.5 overflow-y-auto space-y-2">
-          <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)]">Ambient &amp; Directional</div>
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)]">Ambient &amp; Directional</span>
+            <select class="pf-select !w-[116px] !h-[21px]" data-le-mood>
+              <option value="">Atmosphere Preset...</option>
+              <option value="twilight">Twilight Sanctum</option>
+              <option value="golden">Citadel Golden</option>
+              <option value="storm">Moonlit Storm</option>
+              <option value="clear">Clear Dawn</option>
+            </select>
+          </div>
           <label class="flex items-center gap-2 text-[11px] cursor-pointer">
             <input type="checkbox" ${lighting.isEnabled() ? 'checked' : ''} data-le-enabled /> Dynamic Lighting Enabled
           </label>
@@ -131,6 +140,82 @@ export class LightingEditor {
     const updateEnv = (fn: Parameters<EditorStore['updateSceneEnvironment']>[0], label: string): void => {
       this.store.updateSceneEnvironment(fn, label);
     };
+
+    this.container.querySelector<HTMLSelectElement>('[data-le-mood]')?.addEventListener('change', (ev) => {
+      const val = (ev.target as HTMLSelectElement).value as ColorGradePreset | '';
+      if (!val) return;
+      updateEnv((s) => {
+        if (val === 'twilight') {
+          s.lighting = {
+            ...s.lighting,
+            enabled: true,
+            ambientColor: 0x071022,
+            ambientAlpha: 0.34,
+            directionalAngle: -0.62,
+            directionalColor: 0x7dd3fc,
+            directionalIntensity: 0.18,
+            shadowOpacity: 0.44,
+            fogEnabled: true,
+            fogDensity: 0.2,
+            gradingPreset: 'twilight',
+            firefliesEnabled: true,
+            dustEnabled: true,
+            rainEnabled: false,
+          };
+        } else if (val === 'golden') {
+          s.lighting = {
+            ...s.lighting,
+            enabled: true,
+            ambientColor: 0x160f24,
+            ambientAlpha: 0.22,
+            directionalAngle: -0.42,
+            directionalColor: 0xfbbf24,
+            directionalIntensity: 0.24,
+            shadowOpacity: 0.46,
+            fogEnabled: true,
+            fogDensity: 0.14,
+            gradingPreset: 'golden',
+            firefliesEnabled: true,
+            dustEnabled: true,
+            rainEnabled: false,
+          };
+        } else if (val === 'storm') {
+          s.lighting = {
+            ...s.lighting,
+            enabled: true,
+            ambientColor: 0x050a14,
+            ambientAlpha: 0.46,
+            directionalAngle: -0.85,
+            directionalColor: 0x60a5fa,
+            directionalIntensity: 0.12,
+            shadowOpacity: 0.52,
+            fogEnabled: true,
+            fogDensity: 0.32,
+            gradingPreset: 'storm',
+            firefliesEnabled: false,
+            dustEnabled: false,
+            rainEnabled: true,
+          };
+        } else if (val === 'clear') {
+          s.lighting = {
+            ...s.lighting,
+            enabled: true,
+            ambientColor: 0x0f172a,
+            ambientAlpha: 0.14,
+            directionalAngle: -0.35,
+            directionalColor: 0xe0f2fe,
+            directionalIntensity: 0.26,
+            shadowOpacity: 0.34,
+            fogEnabled: false,
+            fogDensity: 0.08,
+            gradingPreset: 'clear',
+            firefliesEnabled: true,
+            dustEnabled: true,
+            rainEnabled: false,
+          };
+        }
+      }, `Atmosphere Preset: ${val}`);
+    });
 
     this.container.querySelector<HTMLInputElement>('[data-le-enabled]')?.addEventListener('change', (ev) => {
       const checked = (ev.target as HTMLInputElement).checked;

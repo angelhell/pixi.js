@@ -14,6 +14,7 @@ export class Toolbar {
   private root: HTMLElement | null = null;
   private openMenu: string | null = null;
   private fpsEl: HTMLElement | null = null;
+  private zoomBtnEl: HTMLElement | null = null;
   private unsubStore: (() => void) | null = null;
   private unsubPlay: (() => void) | null = null;
 
@@ -39,7 +40,10 @@ export class Toolbar {
 
   updatePerf(fps: number, entityCount: number): void {
     if (this.fpsEl) {
-      this.fpsEl.textContent = `${fps.toFixed(0)} FPS | ${entityCount} ENT`;
+      this.fpsEl.textContent = `${fps.toFixed(0)} FPS · ${entityCount} ENT`;
+    }
+    if (this.zoomBtnEl) {
+      this.zoomBtnEl.textContent = `${Math.round(this.store.services.world.camera.zoom * 100)}%`;
     }
   }
 
@@ -59,13 +63,16 @@ export class Toolbar {
     const tool = this.store.getTool();
     const playState = this.store.playController.getState();
     const isPlaying = playState.mode === 'play';
+    const zoomPct = Math.round(this.store.services.world.camera.zoom * 100);
 
     this.root.innerHTML = `
       <div class="pf-toolbar-group">
         <div class="pf-brand">
           ${ICONS.logo}
           <span class="pf-brand-name">PIXI FORGE</span>
-          <span class="pf-project-name">${escapeHtml(project.name)}${this.store.isDirty() ? ' *' : ''}</span>
+          <span class="pf-project-name" title="${escapeAttr(project.name)}">${escapeHtml(project.name)}${
+      this.store.isDirty() ? ' *' : ''
+    }</span>
         </div>
 
         ${this.renderDropdown('file', 'File', [
@@ -82,35 +89,38 @@ export class Toolbar {
           { label: 'Redo', action: 'redo', shortcut: 'Ctrl+Y' },
           { sep: true },
           { label: 'Duplicate Selected', action: 'duplicate', shortcut: 'Ctrl+D' },
+          { label: 'Focus Selected', action: 'focus-selected', shortcut: 'F' },
           { label: 'Delete Selected', action: 'delete', shortcut: 'Del' },
         ])}
 
         ${this.renderDropdown('view', 'View', [
-          { label: 'Toggle Scene Hierarchy', action: 'toggle-left', shortcut: '' },
-          { label: 'Toggle Inspector', action: 'toggle-right', shortcut: '' },
-          { label: 'Toggle Bottom Dock', action: 'toggle-bottom', shortcut: '' },
-          { sep: true },
           { label: 'Toggle Grid Overlay', action: 'toggle-grid', shortcut: 'G' },
+          { label: 'Toggle Grid Snapping', action: 'snap', shortcut: '' },
           { label: 'Toggle Physics Colliders', action: 'toggle-colliders', shortcut: '' },
           { label: 'Toggle Depth Sort Overlay', action: 'toggle-depth', shortcut: '' },
-          { label: 'Reset Workspace Layout', action: 'reset-layout', shortcut: '' },
+          { sep: true },
+          { label: 'Reset Camera & Zoom', action: 'zoom-fit', shortcut: '' },
         ])}
 
-        ${this.renderDropdown('project', 'Project', [
+        ${this.renderDropdown('scene', 'Scene', [
           ...project.scenes.map((s) => ({
             label: `${s.id === project.activeSceneId ? '> ' : '  '}${s.name} (${s.projectionMode === 'isometric' ? 'Iso' : '2.5D'})`,
             action: `switch-scene:${s.id}`,
             shortcut: '',
           })),
           { sep: true },
-          { label: 'Scene Settings & Bounds', action: 'tab-scene', shortcut: '' },
+          { label: 'Inspect World & Bounds', action: 'inspect-scene', shortcut: '' },
           { label: 'Lighting & Atmosphere', action: 'tab-lighting', shortcut: '' },
+          { label: 'Keyframe Timeline', action: 'tab-timeline', shortcut: '' },
+          { label: 'Diagnostics & Telemetry', action: 'tab-diagnostics', shortcut: '' },
         ])}
 
-        ${this.renderDropdown('build', 'Build', [
-          { label: 'Play Standalone Fullscreen', action: 'play-fullscreen', shortcut: 'F5' },
-          { label: 'Export Scene Bundle (JSON)', action: 'export-json', shortcut: '' },
-          { label: 'Diagnostics & Performance', action: 'tab-diagnostics', shortcut: '' },
+        ${this.renderDropdown('layout', 'Layout', [
+          { label: 'Toggle Scene Hierarchy', action: 'toggle-left', shortcut: '' },
+          { label: 'Toggle Inspector', action: 'toggle-right', shortcut: '' },
+          { label: 'Toggle Bottom Dock', action: 'toggle-bottom', shortcut: '' },
+          { sep: true },
+          { label: 'Reset Default Workspace', action: 'reset-layout', shortcut: '' },
         ])}
       </div>
 
@@ -133,19 +143,28 @@ export class Toolbar {
 
         <div class="pf-divider-v"></div>
 
-        <button class="pf-btn ${this.store.isGridEnabled() ? 'pf-btn-active' : ''}" data-tb="grid" title="Toggle Grid">
+        <button class="pf-btn ${this.store.isGridEnabled() ? 'pf-btn-active' : ''}" data-tb="grid" title="Toggle Grid (G)">
           ${ICONS.grid}
         </button>
-        <button class="pf-btn ${this.store.isSnapEnabled() ? 'pf-btn-active' : ''}" data-tb="snap" title="Toggle Grid Snapping">
+        <button class="pf-btn ${this.store.isSnapEnabled() ? 'pf-btn-active' : ''}" data-tb="snap" title="Toggle Snap">
           ${ICONS.snap}
         </button>
-        <select class="pf-select !w-[62px] !h-[24px] font-mono" data-tb-gridsize title="Grid Size">
+        <select class="pf-select !w-[58px] !h-[24px] font-mono" data-tb-gridsize title="Grid Size">
           ${[16, 32, 48, 64, 96].map((sz) => `<option value="${sz}" ${this.store.getGridSize() === sz ? 'selected' : ''}>${sz}px</option>`).join('')}
         </select>
 
         <div class="pf-divider-v"></div>
 
-        <select class="pf-select !w-[155px] !h-[24px]" data-tb-scene title="Active Scene">
+        <div class="flex items-center border border-[var(--pf-border)] rounded bg-[var(--pf-panel)] h-[24px]">
+          <button class="pf-icon-btn !h-[22px] !w-[20px]" data-tb="zoom-out" title="Zoom Out">-</button>
+          <button class="pf-btn !h-[22px] !px-1.5 font-mono text-[10px]" data-tb="zoom-reset" data-tb-zoomval title="Reset Zoom 100%">${zoomPct}%</button>
+          <button class="pf-icon-btn !h-[22px] !w-[20px]" data-tb="zoom-in" title="Zoom In">+</button>
+          <button class="pf-btn !h-[22px] !px-1.5 border-l border-[var(--pf-border)] rounded-none text-[10px]" data-tb="zoom-fit" title="Center Camera">Fit</button>
+        </div>
+
+        <div class="pf-divider-v"></div>
+
+        <select class="pf-select !w-[144px] !h-[24px]" data-tb-scene title="Active Scene">
           ${project.scenes
             .map(
               (s) =>
@@ -165,13 +184,13 @@ export class Toolbar {
         }
 
         <div class="pf-divider-v"></div>
-        <span class="pf-num text-[11px] text-[var(--pf-text-dim)] px-1" data-tb-perf>60 FPS | 0 ENT</span>
+        <span class="pf-num text-[11px] text-[var(--pf-text-dim)] px-1" data-tb-perf>60 FPS · 0 ENT</span>
       </div>
     `;
 
     this.fpsEl = this.root.querySelector('[data-tb-perf]');
+    this.zoomBtnEl = this.root.querySelector('[data-tb-zoomval]');
 
-    // Wire menus
     this.root.querySelectorAll('[data-menu-btn]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -247,6 +266,9 @@ export class Toolbar {
         if (sel !== null) this.store.duplicateEntity(sel);
         break;
       }
+      case 'focus-selected':
+        this.store.focusSelectedEntity();
+        break;
       case 'delete': {
         const sel = this.store.getSelectedEntityId();
         if (sel !== null) this.store.deleteEntity(sel);
@@ -265,6 +287,18 @@ export class Toolbar {
       case 'toggle-depth':
         this.store.toggleDepthOverlay();
         break;
+      case 'zoom-in':
+        this.store.setCameraZoom(this.store.services.world.camera.zoom * 1.15);
+        break;
+      case 'zoom-out':
+        this.store.setCameraZoom(this.store.services.world.camera.zoom * 0.85);
+        break;
+      case 'zoom-reset':
+        this.store.setCameraZoom(1);
+        break;
+      case 'zoom-fit':
+        this.store.resetCameraView();
+        break;
       case 'toggle-left':
         this.callbacks.onTogglePanel('left');
         break;
@@ -277,11 +311,14 @@ export class Toolbar {
       case 'reset-layout':
         this.callbacks.onResetLayout();
         break;
-      case 'tab-scene':
-        this.store.setBottomTab('scene');
+      case 'inspect-scene':
+        this.store.selectEntity(null);
         break;
       case 'tab-lighting':
         this.store.setBottomTab('lighting');
+        break;
+      case 'tab-timeline':
+        this.store.setBottomTab('timeline');
         break;
       case 'tab-diagnostics':
         this.store.setBottomTab('diagnostics');
@@ -340,4 +377,8 @@ export class Toolbar {
 
 function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeAttr(text: string): string {
+  return escapeHtml(text).replace(/"/g, '&quot;');
 }

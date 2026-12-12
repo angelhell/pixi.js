@@ -1,6 +1,7 @@
 import { Texture } from 'pixi.js';
 import { AssetRecord } from '../assets/AssetManager';
 import { SpriteComponent } from '../entities/components';
+import { serializeEntity } from '../world/SceneSerializer';
 import { EditorStore } from './EditorStore';
 import { ICONS } from './icons';
 
@@ -31,6 +32,7 @@ export class AssetBrowser {
     const records = this.store.services.assets.listRecords();
     const groups = Array.from(new Set(records.map((r) => r.group)));
     const q = this.search.trim().toLowerCase();
+    const missingRefs = this.store.getMissingAssetRefs();
 
     const filtered = records.filter((r) => {
       if (this.kindFilter !== 'all' && r.kind !== this.kindFilter) return false;
@@ -41,6 +43,8 @@ export class AssetBrowser {
 
     const usageMap = this.computeUsageMap();
     const selected = records.find((r) => r.id === this.selectedAssetId) ?? filtered[0] ?? null;
+    const selEntity = this.store.getSelectedEntity();
+    const selHasSprite = Boolean(selEntity?.getComponent<SpriteComponent>('sprite'));
 
     this.container.innerHTML = `
       <div class="flex h-full overflow-hidden">
@@ -78,6 +82,17 @@ export class AssetBrowser {
             </label>
           </div>
 
+          ${
+            missingRefs.length > 0
+              ? `<div class="px-2.5 py-1 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between text-[11px] text-amber-300">
+                   <span>Missing Asset Warning: ${missingRefs.length} entity reference(s) unresolved (${escapeHtml(
+                     missingRefs.map((m) => `${m.entityName}->${m.textureKey}`).slice(0, 3).join(', ')
+                   )})</span>
+                   <button class="pf-btn pf-btn-surface !h-[20px] !text-amber-200" data-ab-select-missing="${missingRefs[0]!.entityId}">Inspect First</button>
+                 </div>`
+              : ''
+          }
+
           <div class="flex-1 overflow-y-auto p-2 grid grid-cols-[repeat(auto-fill,minmax(102px,1fr))] gap-2 content-start">
             ${
               filtered.length === 0
@@ -106,7 +121,7 @@ export class AssetBrowser {
           </div>
         </div>
 
-        <div class="w-[216px] border-l border-[var(--pf-border)] bg-[var(--pf-shell)] p-2.5 overflow-y-auto shrink-0">
+        <div class="w-[224px] border-l border-[var(--pf-border)] bg-[var(--pf-shell)] p-2.5 overflow-y-auto shrink-0">
           ${
             selected
               ? `<div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)] mb-2">Asset Details</div>
@@ -116,13 +131,23 @@ export class AssetBrowser {
                    <div>Folder: ${escapeHtml(selected.group)}</div>
                    <div>Size: ${selected.width ? `${selected.width} x ${selected.height}px` : 'N/A'}</div>
                    <div>Scene Uses: ${usageMap.get(selected.id) ?? 0}</div>
+                   <div>Status: ${selected.status}</div>
                  </div>
                  ${
                    selected.kind === 'audio'
                      ? `<button class="pf-btn pf-btn-surface w-full mb-1.5" data-ab-play-audio="${escapeAttr(selected.id)}">${ICONS.volume}<span>Preview Sound</span></button>`
                      : selected.kind === 'texture' || selected.kind === 'spritesheet'
-                     ? `<button class="pf-btn pf-btn-active w-full mb-1.5" data-ab-place="${escapeAttr(selected.id)}">Place in Scene</button>
-                        <div class="text-[10px] text-[var(--pf-text-muted)]">Or drag thumbnail onto the Viewport to place at cursor.</div>`
+                     ? `<div class="space-y-1.5">
+                          <button class="pf-btn pf-btn-active w-full" data-ab-place="${escapeAttr(selected.id)}">Place in Scene</button>
+                          ${
+                            selHasSprite
+                              ? `<button class="pf-btn pf-btn-surface w-full" data-ab-assign="${escapeAttr(selected.id)}">Assign to ${escapeHtml(
+                                  selEntity!.name
+                                )}</button>`
+                              : ''
+                          }
+                          <div class="text-[10px] text-[var(--pf-text-muted)] pt-0.5">Or drag asset thumbnail onto the Viewport.</div>
+                        </div>`
                      : ''
                  }`
               : '<div class="text-[11px] text-[var(--pf-text-muted)]">Select an asset to view metadata.</div>'
@@ -131,7 +156,6 @@ export class AssetBrowser {
       </div>
     `;
 
-    // Render live canvas/img thumbnails
     this.container.querySelectorAll<HTMLElement>('[data-ab-thumb]').forEach((slot) => {
       const id = slot.getAttribute('data-ab-thumb') ?? '';
       const rec = records.find((r) => r.id === id);
@@ -144,6 +168,11 @@ export class AssetBrowser {
         this.folderFilter = btn.getAttribute('data-ab-folder') ?? 'all';
         this.render();
       });
+    });
+
+    this.container.querySelector('[data-ab-select-missing]')?.addEventListener('click', (ev) => {
+      const id = Number((ev.currentTarget as HTMLElement).getAttribute('data-ab-select-missing'));
+      this.store.selectEntity(id);
     });
 
     const searchEl = this.container.querySelector<HTMLInputElement>('[data-ab-search]');
@@ -183,7 +212,30 @@ export class AssetBrowser {
           ? this.store.services.world.coordinates.isoToWorld(cam.x, cam.y)
           : { x: cam.x, y: cam.y };
       const texKey = rec.kind === 'spritesheet' ? `${rec.id}:idle_0` : rec.id;
-      this.store.createEntityFromTemplate('sprite', pos.x, pos.y, texKey);
+      const tpl =
+        rec.id.includes('lantern') || rec.id.includes('brazier')
+          ? 'light'
+          : rec.id.includes('shrine')
+          ? 'shrine'
+          : rec.id.includes('tree')
+          ? 'tree'
+          : rec.id.includes('pillar')
+          ? 'pillar'
+          : 'sprite';
+      this.store.createEntityFromTemplate(tpl, pos.x, pos.y, texKey);
+    });
+
+    this.container.querySelector('[data-ab-assign]')?.addEventListener('click', (ev) => {
+      const id = (ev.currentTarget as HTMLElement).getAttribute('data-ab-assign') ?? '';
+      const rec = records.find((r) => r.id === id);
+      const ent = this.store.getSelectedEntity();
+      if (!rec || !ent) return;
+      const texKey = rec.kind === 'spritesheet' ? `${rec.id}:idle_0` : rec.id;
+      const before = serializeEntity(ent);
+      this.store.commitEntitySnapshotChange(ent.id, `Assign ${rec.id}`, before, (target) => {
+        const spr = target.getComponent<SpriteComponent>('sprite');
+        if (spr) spr.textureKey = texKey;
+      });
     });
 
     this.container.querySelector('[data-ab-play-audio]')?.addEventListener('click', (ev) => {
@@ -235,22 +287,26 @@ export class AssetBrowser {
     for (const file of files) {
       const cleanId = file.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_');
       if (file.type.startsWith('image/')) {
-        const url = URL.createObjectURL(file);
-        const img = await loadImage(url);
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0);
-        const tex = Texture.from(canvas);
-        tex.label = cleanId;
-        this.store.services.renderer.textures.register(cleanId, tex, 'image');
-        this.store.services.assets.registerGeneratedTexture(cleanId, canvas, 'imported', {
-          filename: file.name,
-          bytes: file.size,
-        });
-        this.selectedAssetId = cleanId;
-        this.store.console.push('info', 'Assets', `Imported texture "${cleanId}" (${img.width}x${img.height})`);
+        try {
+          const url = URL.createObjectURL(file);
+          const img = await loadImage(url);
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0);
+          const tex = Texture.from(canvas);
+          tex.label = cleanId;
+          this.store.services.renderer.textures.register(cleanId, tex, 'image');
+          this.store.services.assets.registerGeneratedTexture(cleanId, canvas, 'imported', {
+            filename: file.name,
+            bytes: file.size,
+          });
+          this.selectedAssetId = cleanId;
+          this.store.console.push('info', 'Assets', `Imported texture "${cleanId}" (${img.width}x${img.height})`);
+        } catch {
+          this.store.console.push('error', 'Assets', `Failed to decode image "${file.name}"`);
+        }
       } else if (file.type.startsWith('audio/')) {
         const url = URL.createObjectURL(file);
         this.store.services.audio.registerSound({

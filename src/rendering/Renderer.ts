@@ -1,4 +1,4 @@
-import { Application, Container } from 'pixi.js';
+import { AnimatedSprite, Application, Container, Sprite, TilingSprite } from 'pixi.js';
 import { EngineConfig } from '../core/EngineConfig';
 import { DEFAULT_RENDER_LAYERS, RenderLayerDefinition, RenderLayerId } from './RenderLayers';
 import { TextureManager } from './TextureManager';
@@ -157,19 +157,25 @@ export class PixiRenderer implements IRenderBackend {
 
   getDiagnostics(): RenderDiagnostics {
     let containerCount = 0;
-    const countContainers = (node: Container): void => {
+    let liveSprites = 0;
+    const walkStage = (node: Container): void => {
       containerCount++;
+      if (node instanceof Sprite || node instanceof TilingSprite || node instanceof AnimatedSprite) {
+        if (node.visible && node.alpha > 0) {
+          liveSprites++;
+        }
+      }
       for (const child of node.children) {
         if (child instanceof Container) {
-          countContainers(child);
+          walkStage(child);
         }
       }
     };
     if (this.app) {
-      countContainers(this.app.stage);
+      walkStage(this.app.stage);
     }
 
-    const activeSprites = this.sprites.getActiveCount();
+    const activeSprites = Math.max(liveSprites, this.sprites.getActiveCount());
     const estimatedDrawCalls = Math.max(1, Math.ceil(activeSprites / 16) + this.layers.size);
     const textureMemMB = this.textures.estimateMemoryBytes() / (1024 * 1024);
 
