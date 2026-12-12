@@ -121,8 +121,8 @@ export class RuntimeScene {
     lighting.setEnabled(l.enabled);
     lighting.setAmbient(l.ambientColor, l.ambientAlpha);
     lighting.setDirectionalLight(l.directionalAngle, l.directionalColor, l.directionalIntensity);
-    lighting.setShadowConfig(l.shadowOpacity, l.shadowLength, l.lightFalloff);
-    renderSync.setShadowStyle(l.shadowOpacity, l.shadowLength, l.directionalAngle);
+    lighting.setShadowConfig(l.shadowOpacity, l.shadowLength, l.lightFalloff, l.shadowSoftness ?? 0.5);
+    renderSync.setShadowStyle(l.shadowOpacity, l.shadowLength, l.directionalAngle, l.shadowSoftness ?? 0.5);
 
     fog.setFogEnabled(l.fogEnabled);
     fog.setDensity(l.fogDensity);
@@ -283,6 +283,7 @@ export class RuntimeScene {
         directionalIntensity: lDir.intensity,
         shadowOpacity: lShadow.opacity,
         shadowLength: lShadow.length,
+        shadowSoftness: lShadow.softness,
         lightFalloff: lShadow.falloff,
         fogEnabled: fog.isFogEnabled(),
         fogDensity: fog.getDensity(),

@@ -34,6 +34,7 @@ export class LightingSystem {
   private directionalIntensity = 0.16;
   private shadowOpacity = 0.44;
   private shadowLength = 1.0;
+  private shadowSoftness = 0.5;
   private lightFalloff = 1.0;
   private elapsed = 0;
   private enabled = true;
@@ -68,17 +69,25 @@ export class LightingSystem {
     };
   }
 
-  setShadowConfig(opacity: number, length: number, falloff = this.lightFalloff): void {
+  setShadowConfig(
+    opacity: number,
+    length: number,
+    falloff = this.lightFalloff,
+    softness = this.shadowSoftness
+  ): void {
     this.shadowOpacity = Math.min(0.9, Math.max(0, opacity));
     this.shadowLength = Math.min(2.2, Math.max(0.4, length));
     this.lightFalloff = Math.min(2.0, Math.max(0.4, falloff));
+    this.shadowSoftness = Math.min(1.0, Math.max(0.0, softness));
+    this.rebuildDirectionalShafts();
   }
 
-  getShadowConfig(): { opacity: number; length: number; falloff: number } {
+  getShadowConfig(): { opacity: number; length: number; falloff: number; softness: number } {
     return {
       opacity: this.shadowOpacity,
       length: this.shadowLength,
       falloff: this.lightFalloff,
+      softness: this.shadowSoftness,
     };
   }
 
@@ -86,6 +95,9 @@ export class LightingSystem {
     this.enabled = enabled;
     const lightingLayer = this.renderer.getLayer('lighting');
     lightingLayer.visible = enabled;
+    if (this.ambientOverlay && !this.ambientOverlay.destroyed) {
+      this.ambientOverlay.visible = enabled && this.ambientAlpha > 0.01;
+    }
   }
 
   isEnabled(): boolean {
@@ -227,15 +239,46 @@ export class LightingSystem {
     this.lightBeamLayer.removeChildren();
     if (this.directionalIntensity <= 0.01) return;
 
-    const dx = Math.cos(this.directionalAngle) * 420;
-    const dy = Math.sin(this.directionalAngle) * 420;
+    const reach = 340 * (0.65 + this.lightFalloff * 0.45);
+    const dx = Math.cos(this.directionalAngle) * reach;
+    const dy = Math.sin(this.directionalAngle) * reach;
+    const spreadBoost = 1 + this.shadowSoftness * 0.75;
+    const falloffAlpha = Math.min(1.35, 0.55 + this.lightFalloff * 0.45);
+
     for (let i = -1; i < 6; i++) {
-      const beam = new Graphics();
       const bx = i * 380;
       const by = 40 + (Math.abs(i) % 2) * 140;
-      const w = 130 + (Math.abs(i) % 3) * 28;
-      beam.poly([bx, by, bx + w, by, bx + w + dx, by + Math.abs(dy) + 340, bx + dx, by + Math.abs(dy) + 340]);
-      beam.fill({ color: this.directionalColor, alpha: this.directionalIntensity * 0.36 });
+      const w = 126 + (Math.abs(i) % 3) * 26;
+      const outerPad = (w * spreadBoost - w) * 0.5;
+
+      // Soft outer atmospheric bloom shaft
+      if (this.shadowSoftness > 0.04) {
+        const outerBeam = new Graphics();
+        outerBeam.poly([
+          bx - outerPad,
+          by,
+          bx + w + outerPad,
+          by,
+          bx + w + outerPad * 1.4 + dx,
+          by + Math.abs(dy) + reach,
+          bx - outerPad * 1.4 + dx,
+          by + Math.abs(dy) + reach,
+        ]);
+        outerBeam.fill({
+          color: this.directionalColor,
+          alpha: this.directionalIntensity * (0.12 + this.shadowSoftness * 0.16) * falloffAlpha,
+        });
+        outerBeam.blendMode = 'add';
+        this.lightBeamLayer.addChild(outerBeam);
+      }
+
+      // Inner directional beam core
+      const beam = new Graphics();
+      beam.poly([bx, by, bx + w, by, bx + w + dx, by + Math.abs(dy) + reach, bx + dx, by + Math.abs(dy) + reach]);
+      beam.fill({
+        color: this.directionalColor,
+        alpha: this.directionalIntensity * (0.38 - this.shadowSoftness * 0.14) * falloffAlpha,
+      });
       beam.blendMode = 'add';
       this.lightBeamLayer.addChild(beam);
     }

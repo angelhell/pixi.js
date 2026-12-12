@@ -13,7 +13,8 @@ import {
   TransformComponent,
 } from '../entities/components';
 import { Entity } from '../entities/Entity';
-import { serializeEntity } from '../world/SceneSerializer';
+import { ColorGradePreset } from '../rendering/Filters/ColorGradingFilter';
+import { serializeEntity, SerializedScene } from '../world/SceneSerializer';
 import { EditorStore } from './EditorStore';
 
 const RENDER_LAYERS: RenderLayerId[] = [
@@ -77,7 +78,10 @@ export class Inspector {
     this.root.innerHTML = `
       <div class="pf-panel-header">
         <span>Inspector</span>
-        <span class="pf-num text-[10px] text-blue-400">ID #${entity.id}</span>
+        <div class="flex items-center gap-2">
+          <button class="pf-btn pf-btn-surface !h-[20px]" data-ins-scene title="Inspect Scene Atmosphere &amp; World">Scene</button>
+          <span class="pf-num text-[10px] text-blue-400">ID #${entity.id}</span>
+        </div>
       </div>
       <div class="pf-panel-body !p-0">
         <div class="pf-section">
@@ -349,13 +353,106 @@ export class Inspector {
     const meta = this.store.runtimeScene.getActiveSceneData() ?? this.store.getActiveSceneMeta();
     const world = this.store.services.world;
     const bounds = world.getBounds();
+    const lighting = this.store.services.lighting;
+    const fog = this.store.services.fog;
+    const ambient = lighting.getAmbient();
+    const dir = lighting.getDirectionalLight();
+    const shadow = lighting.getShadowConfig();
+    const dirDeg = Math.round((dir.angleRad * 180) / Math.PI);
+    const activePreset = fog.getColorGradePreset();
 
     this.root.innerHTML = `
       <div class="pf-panel-header">
         <span>Scene Inspector</span>
-        <span class="text-[10px] text-[var(--pf-text-muted)]">World Settings</span>
+        <span class="text-[10px] text-[var(--pf-text-muted)]">Atmosphere &amp; World</span>
       </div>
       <div class="pf-panel-body !p-0">
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Atmosphere &amp; Lighting</span>
+            <button class="pf-btn pf-btn-surface !h-[20px]" data-sc-lighting-tab>Full Dock</button>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Preset</span>
+            <select class="pf-select" data-sc-mood>
+              <option value="twilight" ${activePreset === 'twilight' ? 'selected' : ''}>Twilight Sanctum</option>
+              <option value="golden" ${activePreset === 'golden' ? 'selected' : ''}>Citadel Golden</option>
+              <option value="storm" ${activePreset === 'storm' ? 'selected' : ''}>Moonlit Storm</option>
+              <option value="clear" ${activePreset === 'clear' ? 'selected' : ''}>Clear Dawn</option>
+            </select>
+          </div>
+          <label class="flex items-center gap-1.5 text-[11px] pb-1 cursor-pointer">
+            <input type="checkbox" ${lighting.isEnabled() ? 'checked' : ''} data-sc-light-on /> Dynamic Lighting Enabled
+          </label>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Ambient Light</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <input type="color" class="h-6 w-9 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer shrink-0" value="${numToHex(ambient.color)}" data-sc-ambcol />
+              <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0" max="0.85" step="0.01" value="${ambient.alpha.toFixed(2)}" data-sc-ambalpha />
+              <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-ambalpha-val>${ambient.alpha.toFixed(2)}</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Sun / Moon</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <input type="color" class="h-6 w-9 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer shrink-0" value="${numToHex(dir.color)}" data-sc-dircol />
+              <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0" max="0.65" step="0.01" value="${dir.intensity.toFixed(2)}" data-sc-dirint />
+              <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-dirint-val>${dir.intensity.toFixed(2)}</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Light Angle</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="-180" max="180" step="1" value="${dirDeg}" data-sc-dirang />
+              <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[36px] text-right shrink-0" data-sc-dirang-val>${dirDeg}&deg;</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Shadow Opacity</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0" max="0.9" step="0.02" value="${shadow.opacity.toFixed(2)}" data-sc-shadop />
+              <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-shadop-val>${shadow.opacity.toFixed(2)}</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Shadow Length</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0.4" max="2.2" step="0.05" value="${shadow.length.toFixed(2)}" data-sc-shadlen />
+              <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-shadlen-val>${shadow.length.toFixed(2)}</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Shadow Softness</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0" max="1" step="0.02" value="${shadow.softness.toFixed(2)}" data-sc-shadsoft />
+              <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-shadsoft-val>${shadow.softness.toFixed(2)}</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Light Falloff</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0.4" max="2.0" step="0.05" value="${shadow.falloff.toFixed(2)}" data-sc-falloff />
+              <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-falloff-val>${shadow.falloff.toFixed(2)}</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Fog Density</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <input type="checkbox" ${fog.isFogEnabled() ? 'checked' : ''} data-sc-fogon />
+              <input class="flex-1 min-w-0 accent-blue-500 cursor-pointer" type="range" min="0" max="0.65" step="0.01" value="${fog.getDensity().toFixed(2)}" data-sc-fogdens />
+              <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[30px] text-right shrink-0" data-sc-fogdens-val>${fog.getDensity().toFixed(2)}</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Color Grade</span>
+            <select class="pf-select" data-sc-grade>
+              ${(['twilight', 'golden', 'storm', 'clear'] as ColorGradePreset[])
+                .map((p) => `<option value="${p}" ${activePreset === p ? 'selected' : ''}>${p}</option>`)
+                .join('')}
+            </select>
+          </div>
+        </div>
+
         <div class="pf-section">
           <div class="pf-section-title"><span>World &amp; Projection</span></div>
           <div class="pf-field-row">
@@ -414,6 +511,154 @@ export class Inspector {
         </div>
       </div>
     `;
+
+    this.wireSceneListeners(bounds);
+  }
+
+  private wireSceneListeners(bounds: { width: number; height: number }): void {
+    if (!this.root) return;
+
+    const bindRealtime = (
+      selector: string,
+      label: string,
+      applyVal: (s: SerializedScene, el: HTMLInputElement) => void,
+      readoutSelector?: string,
+      formatReadout?: (el: HTMLInputElement) => string
+    ): void => {
+      const el = this.root?.querySelector<HTMLInputElement>(selector);
+      if (!el) return;
+      const readout = readoutSelector ? this.root?.querySelector<HTMLElement>(readoutSelector) : null;
+      let startSnap: SerializedScene | null = null;
+
+      const begin = (): void => {
+        if (!startSnap) startSnap = this.store.runtimeScene.exportSnapshot(this.store.services);
+      };
+
+      el.addEventListener('pointerdown', begin);
+      el.addEventListener('focus', begin);
+      el.addEventListener('input', () => {
+        begin();
+        if (readout && formatReadout) readout.textContent = formatReadout(el);
+        this.store.previewSceneEnvironment((s) => applyVal(s, el));
+      });
+      el.addEventListener('change', () => {
+        if (readout && formatReadout) readout.textContent = formatReadout(el);
+        const before = startSnap ?? undefined;
+        startSnap = null;
+        this.store.updateSceneEnvironment((s) => applyVal(s, el), label, before);
+      });
+    };
+
+    this.root.querySelector('[data-sc-lighting-tab]')?.addEventListener('click', () => {
+      this.store.setBottomTab('lighting');
+    });
+
+    this.root.querySelector<HTMLSelectElement>('[data-sc-mood]')?.addEventListener('change', (ev) => {
+      const val = (ev.target as HTMLSelectElement).value as ColorGradePreset;
+      this.store.applyAtmospherePreset(val);
+    });
+
+    this.root.querySelector<HTMLInputElement>('[data-sc-light-on]')?.addEventListener('change', (ev) => {
+      const checked = (ev.target as HTMLInputElement).checked;
+      this.store.updateSceneEnvironment((s) => {
+        s.lighting.enabled = checked;
+      }, 'Toggle Dynamic Lighting');
+    });
+
+    bindRealtime('[data-sc-ambcol]', 'Ambient Color', (s, el) => {
+      s.lighting.ambientColor = hexToNum(el.value);
+    });
+    bindRealtime(
+      '[data-sc-ambalpha]',
+      'Ambient Intensity',
+      (s, el) => {
+        s.lighting.ambientAlpha = Number(el.value);
+      },
+      '[data-sc-ambalpha-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+
+    bindRealtime('[data-sc-dircol]', 'Directional Color', (s, el) => {
+      s.lighting.directionalColor = hexToNum(el.value);
+    });
+    bindRealtime(
+      '[data-sc-dirint]',
+      'Directional Intensity',
+      (s, el) => {
+        s.lighting.directionalIntensity = Number(el.value);
+      },
+      '[data-sc-dirint-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+    bindRealtime(
+      '[data-sc-dirang]',
+      'Directional Angle',
+      (s, el) => {
+        s.lighting.directionalAngle = (Number(el.value) * Math.PI) / 180;
+      },
+      '[data-sc-dirang-val]',
+      (el) => `${Math.round(Number(el.value))}\u00b0`
+    );
+
+    bindRealtime(
+      '[data-sc-shadop]',
+      'Shadow Opacity',
+      (s, el) => {
+        s.lighting.shadowOpacity = Number(el.value);
+      },
+      '[data-sc-shadop-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+    bindRealtime(
+      '[data-sc-shadlen]',
+      'Shadow Length',
+      (s, el) => {
+        s.lighting.shadowLength = Number(el.value);
+      },
+      '[data-sc-shadlen-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+    bindRealtime(
+      '[data-sc-shadsoft]',
+      'Shadow Softness',
+      (s, el) => {
+        s.lighting.shadowSoftness = Number(el.value);
+      },
+      '[data-sc-shadsoft-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+    bindRealtime(
+      '[data-sc-falloff]',
+      'Light Falloff',
+      (s, el) => {
+        s.lighting.lightFalloff = Number(el.value);
+      },
+      '[data-sc-falloff-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+
+    this.root.querySelector<HTMLInputElement>('[data-sc-fogon]')?.addEventListener('change', (ev) => {
+      const checked = (ev.target as HTMLInputElement).checked;
+      this.store.updateSceneEnvironment((s) => {
+        s.lighting.fogEnabled = checked;
+      }, 'Toggle Fog');
+    });
+    bindRealtime(
+      '[data-sc-fogdens]',
+      'Fog Density',
+      (s, el) => {
+        s.lighting.fogDensity = Number(el.value);
+      },
+      '[data-sc-fogdens-val]',
+      (el) => Number(el.value).toFixed(2)
+    );
+
+    this.root.querySelector<HTMLSelectElement>('[data-sc-grade]')?.addEventListener('change', (ev) => {
+      const val = (ev.target as HTMLSelectElement).value as ColorGradePreset;
+      this.store.updateSceneEnvironment((s) => {
+        s.lighting.gradingPreset = val;
+      }, 'Color Grading Preset');
+    });
 
     this.root.querySelector<HTMLSelectElement>('[data-sc-proj]')?.addEventListener('change', (ev) => {
       const mode = (ev.target as HTMLSelectElement).value as 'topdown-25d' | 'isometric';
@@ -504,10 +749,44 @@ export class Inspector {
     bindVal('[data-ins="dpersp"]', 'change', (el) => commit(`Toggle Perspective`, (e) => { const d = e.getComponent<DepthComponent>('depth'); if (d) d.perspectiveScale = (el as HTMLInputElement).checked; }));
     bindVal('[data-ins="dshad"]', 'change', (el) => commit(`Toggle Shadow`, (e) => { const d = e.getComponent<DepthComponent>('depth'); if (d) d.castShadow = (el as HTMLInputElement).checked; }));
 
-    bindVal('[data-ins="lcol"]', 'change', (el) => commit(`Light Color`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.color = hexToNum(el.value); }));
+    const bindEntityLightRealtime = (
+      selector: string,
+      label: string,
+      applyLight: (l: LightEmitterComponent, el: HTMLInputElement) => void
+    ): void => {
+      const el = this.root?.querySelector<HTMLInputElement>(selector);
+      if (!el) return;
+      let startSnap: ReturnType<typeof serializeEntity> | null = null;
+      const begin = (): void => {
+        if (!startSnap) startSnap = serializeEntity(entity);
+      };
+      el.addEventListener('pointerdown', begin);
+      el.addEventListener('focus', begin);
+      el.addEventListener('input', () => {
+        begin();
+        const l = entity.getComponent<LightEmitterComponent>('lightEmitter');
+        if (l) applyLight(l, el);
+      });
+      el.addEventListener('change', () => {
+        const before = startSnap ?? serializeEntity(entity);
+        startSnap = null;
+        this.store.commitEntitySnapshotChange(entity.id, label, before, (e) => {
+          const l = e.getComponent<LightEmitterComponent>('lightEmitter');
+          if (l) applyLight(l, el);
+        });
+      });
+    };
+
+    bindEntityLightRealtime('[data-ins="lcol"]', 'Light Color', (l, el) => {
+      l.color = hexToNum(el.value);
+    });
     bindVal('[data-ins="lon"]', 'change', (el) => commit(`Light Toggle`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.enabled = (el as HTMLInputElement).checked; }));
-    bindVal('[data-ins="lrad"]', 'change', (el) => commit(`Light Radius`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.radius = Number(el.value); }));
-    bindVal('[data-ins="lint"]', 'change', (el) => commit(`Light Intensity`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.intensity = Number(el.value); }));
+    bindEntityLightRealtime('[data-ins="lrad"]', 'Light Radius', (l, el) => {
+      l.radius = Number(el.value);
+    });
+    bindEntityLightRealtime('[data-ins="lint"]', 'Light Intensity', (l, el) => {
+      l.intensity = Number(el.value);
+    });
     bindVal('[data-ins="lfspd"]', 'change', (el) => commit(`Light Flicker Speed`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.flickerSpeed = Number(el.value); }));
     bindVal('[data-ins="lfamt"]', 'change', (el) => commit(`Light Flicker Amount`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.flickerAmount = Number(el.value); }));
 
@@ -525,6 +804,10 @@ export class Inspector {
         a.player.play(el.value, true);
         this.store.services.renderSync.sync();
       }
+    });
+
+    this.root.querySelector('[data-ins-scene]')?.addEventListener('click', () => {
+      this.store.selectEntity(null);
     });
 
     this.root.querySelector('[data-ins-fixasset]')?.addEventListener('click', () => {

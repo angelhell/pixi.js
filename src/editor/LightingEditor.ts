@@ -79,6 +79,10 @@ export class LightingEditor {
             <input class="pf-input" type="number" step="0.05" min="0.4" max="2.2" value="${shadow.length.toFixed(2)}" data-le-shadlen />
           </div>
           <div class="pf-field-row">
+            <span class="pf-field-label">Shadow Softness</span>
+            <input class="pf-input" type="number" step="0.05" min="0" max="1" value="${shadow.softness.toFixed(2)}" data-le-shadsoft />
+          </div>
+          <div class="pf-field-row">
             <span class="pf-field-label">Light Falloff</span>
             <input class="pf-input" type="number" step="0.05" min="0.4" max="2.0" value="${shadow.falloff.toFixed(2)}" data-le-falloff />
           </div>
@@ -144,77 +148,7 @@ export class LightingEditor {
     this.container.querySelector<HTMLSelectElement>('[data-le-mood]')?.addEventListener('change', (ev) => {
       const val = (ev.target as HTMLSelectElement).value as ColorGradePreset | '';
       if (!val) return;
-      updateEnv((s) => {
-        if (val === 'twilight') {
-          s.lighting = {
-            ...s.lighting,
-            enabled: true,
-            ambientColor: 0x071022,
-            ambientAlpha: 0.34,
-            directionalAngle: -0.62,
-            directionalColor: 0x7dd3fc,
-            directionalIntensity: 0.18,
-            shadowOpacity: 0.44,
-            fogEnabled: true,
-            fogDensity: 0.2,
-            gradingPreset: 'twilight',
-            firefliesEnabled: true,
-            dustEnabled: true,
-            rainEnabled: false,
-          };
-        } else if (val === 'golden') {
-          s.lighting = {
-            ...s.lighting,
-            enabled: true,
-            ambientColor: 0x160f24,
-            ambientAlpha: 0.22,
-            directionalAngle: -0.42,
-            directionalColor: 0xfbbf24,
-            directionalIntensity: 0.24,
-            shadowOpacity: 0.46,
-            fogEnabled: true,
-            fogDensity: 0.14,
-            gradingPreset: 'golden',
-            firefliesEnabled: true,
-            dustEnabled: true,
-            rainEnabled: false,
-          };
-        } else if (val === 'storm') {
-          s.lighting = {
-            ...s.lighting,
-            enabled: true,
-            ambientColor: 0x050a14,
-            ambientAlpha: 0.46,
-            directionalAngle: -0.85,
-            directionalColor: 0x60a5fa,
-            directionalIntensity: 0.12,
-            shadowOpacity: 0.52,
-            fogEnabled: true,
-            fogDensity: 0.32,
-            gradingPreset: 'storm',
-            firefliesEnabled: false,
-            dustEnabled: false,
-            rainEnabled: true,
-          };
-        } else if (val === 'clear') {
-          s.lighting = {
-            ...s.lighting,
-            enabled: true,
-            ambientColor: 0x0f172a,
-            ambientAlpha: 0.14,
-            directionalAngle: -0.35,
-            directionalColor: 0xe0f2fe,
-            directionalIntensity: 0.26,
-            shadowOpacity: 0.34,
-            fogEnabled: false,
-            fogDensity: 0.08,
-            gradingPreset: 'clear',
-            firefliesEnabled: true,
-            dustEnabled: true,
-            rainEnabled: false,
-          };
-        }
-      }, `Atmosphere Preset: ${val}`);
+      this.store.applyAtmospherePreset(val);
     });
 
     this.container.querySelector<HTMLInputElement>('[data-le-enabled]')?.addEventListener('change', (ev) => {
@@ -222,44 +156,57 @@ export class LightingEditor {
       updateEnv((s) => { s.lighting.enabled = checked; }, 'Toggle Lighting');
     });
 
-    this.container.querySelector<HTMLInputElement>('[data-le-ambcol]')?.addEventListener('change', (ev) => {
-      const val = hexToNum((ev.target as HTMLInputElement).value);
-      updateEnv((s) => { s.lighting.ambientColor = val; }, 'Ambient Color');
+    const bindRealtime = (
+      selector: string,
+      label: string,
+      applyVal: (s: Parameters<Parameters<EditorStore['updateSceneEnvironment']>[0]>[0], el: HTMLInputElement) => void
+    ): void => {
+      const el = this.container?.querySelector<HTMLInputElement>(selector);
+      if (!el) return;
+      let startSnap: ReturnType<EditorStore['runtimeScene']['exportSnapshot']> = null;
+      const begin = (): void => {
+        if (!startSnap) startSnap = this.store.runtimeScene.exportSnapshot(this.store.services);
+      };
+      el.addEventListener('pointerdown', begin);
+      el.addEventListener('focus', begin);
+      el.addEventListener('input', () => {
+        begin();
+        this.store.previewSceneEnvironment((s) => applyVal(s, el));
+      });
+      el.addEventListener('change', () => {
+        const before = startSnap ?? undefined;
+        startSnap = null;
+        this.store.updateSceneEnvironment((s) => applyVal(s, el), label, before ?? undefined);
+      });
+    };
+
+    bindRealtime('[data-le-ambcol]', 'Ambient Color', (s, el) => {
+      s.lighting.ambientColor = hexToNum(el.value);
+    });
+    bindRealtime('[data-le-ambalpha]', 'Ambient Intensity', (s, el) => {
+      s.lighting.ambientAlpha = Number(el.value);
+    });
+    bindRealtime('[data-le-dircol]', 'Directional Color', (s, el) => {
+      s.lighting.directionalColor = hexToNum(el.value);
+    });
+    bindRealtime('[data-le-dirint]', 'Directional Intensity', (s, el) => {
+      s.lighting.directionalIntensity = Number(el.value);
+    });
+    bindRealtime('[data-le-dirang]', 'Directional Angle', (s, el) => {
+      s.lighting.directionalAngle = Number(el.value);
     });
 
-    this.container.querySelector<HTMLInputElement>('[data-le-ambalpha]')?.addEventListener('change', (ev) => {
-      const val = Number((ev.target as HTMLInputElement).value);
-      updateEnv((s) => { s.lighting.ambientAlpha = val; }, 'Ambient Intensity');
+    bindRealtime('[data-le-shadop]', 'Shadow Opacity', (s, el) => {
+      s.lighting.shadowOpacity = Number(el.value);
     });
-
-    this.container.querySelector<HTMLInputElement>('[data-le-dircol]')?.addEventListener('change', (ev) => {
-      const val = hexToNum((ev.target as HTMLInputElement).value);
-      updateEnv((s) => { s.lighting.directionalColor = val; }, 'Directional Color');
+    bindRealtime('[data-le-shadlen]', 'Shadow Length', (s, el) => {
+      s.lighting.shadowLength = Number(el.value);
     });
-
-    this.container.querySelector<HTMLInputElement>('[data-le-dirint]')?.addEventListener('change', (ev) => {
-      const val = Number((ev.target as HTMLInputElement).value);
-      updateEnv((s) => { s.lighting.directionalIntensity = val; }, 'Directional Intensity');
+    bindRealtime('[data-le-shadsoft]', 'Shadow Softness', (s, el) => {
+      s.lighting.shadowSoftness = Number(el.value);
     });
-
-    this.container.querySelector<HTMLInputElement>('[data-le-dirang]')?.addEventListener('change', (ev) => {
-      const val = Number((ev.target as HTMLInputElement).value);
-      updateEnv((s) => { s.lighting.directionalAngle = val; }, 'Directional Angle');
-    });
-
-    this.container.querySelector<HTMLInputElement>('[data-le-shadop]')?.addEventListener('change', (ev) => {
-      const val = Number((ev.target as HTMLInputElement).value);
-      updateEnv((s) => { s.lighting.shadowOpacity = val; }, 'Shadow Opacity');
-    });
-
-    this.container.querySelector<HTMLInputElement>('[data-le-shadlen]')?.addEventListener('change', (ev) => {
-      const val = Number((ev.target as HTMLInputElement).value);
-      updateEnv((s) => { s.lighting.shadowLength = val; }, 'Shadow Length');
-    });
-
-    this.container.querySelector<HTMLInputElement>('[data-le-falloff]')?.addEventListener('change', (ev) => {
-      const val = Number((ev.target as HTMLInputElement).value);
-      updateEnv((s) => { s.lighting.lightFalloff = val; }, 'Light Falloff');
+    bindRealtime('[data-le-falloff]', 'Light Falloff', (s, el) => {
+      s.lighting.lightFalloff = Number(el.value);
     });
 
     this.container.querySelector<HTMLSelectElement>('[data-le-preset]')?.addEventListener('change', (ev) => {

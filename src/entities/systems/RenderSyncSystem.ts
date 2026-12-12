@@ -37,6 +37,7 @@ export class RenderSyncSystem {
   private shadowOpacity = 0.42;
   private shadowLength = 1.0;
   private shadowAngle = -0.58;
+  private shadowSoftness = 0.5;
 
   constructor(
     private readonly entities: EntityManager,
@@ -44,10 +45,16 @@ export class RenderSyncSystem {
     private readonly world: World
   ) {}
 
-  setShadowStyle(opacity: number, length: number, angleRad = this.shadowAngle): void {
+  setShadowStyle(
+    opacity: number,
+    length: number,
+    angleRad = this.shadowAngle,
+    softness = this.shadowSoftness
+  ): void {
     this.shadowOpacity = opacity;
     this.shadowLength = length;
     this.shadowAngle = angleRad;
+    this.shadowSoftness = Math.min(1.0, Math.max(0.0, softness));
   }
 
   getSpriteForEntity(entityId: number): Sprite | undefined {
@@ -218,14 +225,37 @@ export class RenderSyncSystem {
 
     const dirX = Math.cos(this.shadowAngle) * 10 * (this.shadowLength - 0.5);
     const dirY = Math.sin(this.shadowAngle) * 3.5 * (this.shadowLength - 0.5);
+    const soft = this.shadowSoftness;
 
     shadow.clear();
-    // Soft outer directional penumbra
-    shadow.ellipse(dirX, dirY, depth.shadowRadiusX * this.shadowLength * 1.15, depth.shadowRadiusY * 1.18);
-    shadow.fill({ color: 0x04070e, alpha: 0.45 });
-    // Core contact shadow
-    shadow.ellipse(dirX * 0.4, dirY * 0.4, depth.shadowRadiusX * (0.72 + this.shadowLength * 0.28), depth.shadowRadiusY);
-    shadow.fill({ color: 0x04070e, alpha: 0.9 });
+    if (soft > 0.03) {
+      // Feathered outer atmospheric penumbra
+      shadow.ellipse(
+        dirX * (1 + soft * 0.18),
+        dirY * (1 + soft * 0.18),
+        depth.shadowRadiusX * this.shadowLength * (1.08 + soft * 0.62),
+        depth.shadowRadiusY * (1.1 + soft * 0.48)
+      );
+      shadow.fill({ color: 0x04070e, alpha: 0.12 + soft * 0.24 });
+
+      // Mid penumbra falloff
+      shadow.ellipse(
+        dirX * 0.72,
+        dirY * 0.72,
+        depth.shadowRadiusX * this.shadowLength * (0.96 + soft * 0.28),
+        depth.shadowRadiusY * (1.02 + soft * 0.2)
+      );
+      shadow.fill({ color: 0x04070e, alpha: 0.34 + soft * 0.18 });
+    }
+
+    // Core contact shadow (sharp at low softness, diffused at high softness)
+    shadow.ellipse(
+      dirX * 0.4,
+      dirY * 0.4,
+      depth.shadowRadiusX * (0.72 + this.shadowLength * 0.28),
+      depth.shadowRadiusY
+    );
+    shadow.fill({ color: 0x04070e, alpha: 0.94 - soft * 0.46 });
 
     const shrink = Math.max(0.45, 1 - elevationZ * 0.004);
     const groundProj = this.world.coordinates.project25D(worldX, worldY, 0);

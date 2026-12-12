@@ -10,13 +10,14 @@ import { generateProceduralDemoAssets, registerDemoManifestAssets } from './demo
 import { AnimationEditor } from './editor/AnimationEditor';
 import { AssetBrowser } from './editor/AssetBrowser';
 import { ConsolePanel } from './editor/Console';
-import { DiagnosticsPanel, SceneInfoPanel } from './editor/DebugTools';
+import { DiagnosticsPanel } from './editor/DebugTools';
 import { EditorShell } from './editor/EditorShell';
 import { BottomDockTab, EditorStore } from './editor/EditorStore';
 import { Inspector } from './editor/Inspector';
 import { LightingEditor } from './editor/LightingEditor';
 import { EditorModals } from './editor/Modals';
 import { SceneHierarchy } from './editor/SceneHierarchy';
+import { TimelinePanel } from './editor/TimelinePanel';
 import { Toolbar } from './editor/Toolbar';
 import { Viewport } from './editor/Viewport';
 import { FogSystem } from './effects/Fog/FogSystem';
@@ -36,7 +37,7 @@ import { PlayController } from './runtime/PlayController';
 import { RuntimeInput } from './runtime/RuntimeInput';
 import { RuntimeRenderer } from './runtime/RuntimeRenderer';
 import { RuntimeScene, RuntimeServices } from './runtime/RuntimeScene';
-import { SettingsManager } from './storage/SettingsManager';
+import { DEFAULT_LAYOUT_SETTINGS, SettingsManager } from './storage/SettingsManager';
 import { World } from './world/World';
 
 async function bootstrap(): Promise<void> {
@@ -85,6 +86,7 @@ async function bootstrap(): Promise<void> {
   let runtimeOverlay: RuntimeRenderer | null = null;
   let editorViewport: Viewport | null = null;
   let toolbar: Toolbar | null = null;
+  let hierarchy: SceneHierarchy | null = null;
 
   const services: RuntimeServices = {
     engine,
@@ -111,8 +113,20 @@ async function bootstrap(): Promise<void> {
   const store = new EditorStore(defaultProject, services, runtimeScene, playController);
   store.console.installGlobalCapture();
 
+  const layout = restoredSettings.layout ?? DEFAULT_LAYOUT_SETTINGS;
+  if (store.isGridEnabled() !== layout.gridEnabled) store.toggleGrid();
+  if (store.isSnapEnabled() !== layout.snapEnabled) store.toggleSnap();
+  store.setGridSize(layout.gridSize || DEFAULT_LAYOUT_SETTINGS.gridSize);
+  const validTabs: BottomDockTab[] = ['assets', 'animation', 'timeline', 'lighting', 'console', 'diagnostics'];
+  if (validTabs.includes(layout.activeTab as BottomDockTab)) {
+    store.setBottomTab(layout.activeTab as BottomDockTab);
+  }
+
   // Mount Desktop IDE Shell (MODE A: Editor by default)
-  const shell = new EditorShell(store);
+  const shell = new EditorShell(store, layout, (nextLayout) => {
+    settings.update({ layout: nextLayout });
+    settings.persist();
+  });
   const mounts = shell.mount(appRoot);
 
   const modals = new EditorModals(mounts.modalEl, store);
@@ -211,6 +225,7 @@ async function bootstrap(): Promise<void> {
           runtimeOverlay?.setPrompt(nearest ? nearest.interaction.prompt : null);
         }
 
+        store.evaluateTimeline(dt);
         world.update(dt);
         renderSync.sync();
 
@@ -308,6 +323,11 @@ async function bootstrap(): Promise<void> {
     else if (ev.key.toLowerCase() === 'r') store.setTool('scale');
     else if (ev.key.toLowerCase() === 't') store.setTool('tile');
     else if (ev.key.toLowerCase() === 'g') store.toggleGrid();
+    else if (ev.key.toLowerCase() === 'f') store.focusSelectedEntity();
+    else if (ev.key === 'F2') {
+      ev.preventDefault();
+      hierarchy?.startRenameSelected();
+    }
   });
 
   await engine.init();
@@ -319,36 +339,36 @@ async function bootstrap(): Promise<void> {
 
   // Mount Editor Panels after renderer layers & initial assets exist
   toolbar.mount(mounts.toolbarEl);
-  const hierarchy = new SceneHierarchy(store);
+  hierarchy = new SceneHierarchy(store);
   hierarchy.mount(mounts.leftEl);
   const inspector = new Inspector(store);
   inspector.mount(mounts.rightEl);
 
   const assetBrowser = new AssetBrowser(store);
   const animEditor = new AnimationEditor(store);
+  const timelinePanel = new TimelinePanel(store);
   const lightingEditor = new LightingEditor(store);
   const consolePanel = new ConsolePanel(store.console);
   const diagnosticsPanel = new DiagnosticsPanel(store);
-  const sceneInfoPanel = new SceneInfoPanel(store);
 
   let activeDockTab: BottomDockTab | null = null;
   const mountBottomTab = (tab: BottomDockTab): void => {
     if (activeDockTab === tab) return;
     assetBrowser.unmount();
     animEditor.unmount();
+    timelinePanel.unmount();
     lightingEditor.unmount();
     consolePanel.unmount();
     diagnosticsPanel.unmount();
-    sceneInfoPanel.unmount();
     mounts.dockContentEl.innerHTML = '';
 
     activeDockTab = tab;
     if (tab === 'assets') assetBrowser.mount(mounts.dockContentEl);
     else if (tab === 'animation') animEditor.mount(mounts.dockContentEl);
+    else if (tab === 'timeline') timelinePanel.mount(mounts.dockContentEl);
     else if (tab === 'lighting') lightingEditor.mount(mounts.dockContentEl);
     else if (tab === 'console') consolePanel.mount(mounts.dockContentEl);
     else if (tab === 'diagnostics') diagnosticsPanel.mount(mounts.dockContentEl);
-    else if (tab === 'scene') sceneInfoPanel.mount(mounts.dockContentEl);
   };
   mountBottomTab(store.getBottomTab());
   store.subscribe(() => mountBottomTab(store.getBottomTab()));

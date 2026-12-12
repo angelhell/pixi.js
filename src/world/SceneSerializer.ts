@@ -139,6 +139,7 @@ export interface SerializedSceneLighting {
   directionalIntensity: number;
   shadowOpacity: number;
   shadowLength: number;
+  shadowSoftness?: number;
   lightFalloff: number;
   fogEnabled: boolean;
   fogDensity: number;

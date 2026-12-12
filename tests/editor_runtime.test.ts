@@ -11,7 +11,7 @@ import { FogSystem } from '../src/effects/Fog/FogSystem';
 import { LightingSystem } from '../src/effects/Lighting/LightingSystem';
 import { ParticleSystem } from '../src/effects/Particles/ParticleSystem';
 import { EntityManager } from '../src/entities/EntityManager';
-import { TransformComponent } from '../src/entities/components';
+import { SpriteComponent, TransformComponent } from '../src/entities/components';
 import { MovementSystem } from '../src/entities/systems/MovementSystem';
 import { PhysicsSyncSystem } from '../src/entities/systems/PhysicsSyncSystem';
 import { RenderSyncSystem } from '../src/entities/systems/RenderSyncSystem';
@@ -157,5 +157,86 @@ describe('PIXI FORGE Editor & Runtime Suite', () => {
 
     const heroRestored = services.entities.findByTag('player')[0]!;
     expect(heroRestored.getComponent<TransformComponent>('transform')!.x).toBe(startX);
+  });
+
+  it('resolves hierarchical parent-child world transforms and prevents parenting cycles', async () => {
+    const { store, services } = await createHeadlessStudio();
+    const parent = store.createEntityFromTemplate('empty', 192, 160);
+    const child = store.createEntityFromTemplate('sprite', 64, -32);
+    child.parentId = parent.id;
+
+    const worldPos = services.entities.getWorldTransform(child);
+    expect(worldPos.x).toBe(256);
+    expect(worldPos.y).toBe(128);
+    expect(services.entities.isDescendantOf(child.id, parent.id)).toBe(true);
+    expect(services.entities.isDescendantOf(parent.id, child.id)).toBe(false);
+  });
+
+  it('interpolates timeline keyframe properties when scrubbing time', async () => {
+    const { store } = await createHeadlessStudio();
+    const target = store.createEntityFromTemplate('light', 100, 100);
+    const tr = target.getComponent<TransformComponent>('transform')!;
+    tr.z = 0;
+
+    store.addTimelineKeyframe(target.id, 'z', 0, 0);
+    store.addTimelineKeyframe(target.id, 'z', 2, 40);
+    store.setTimelineTime(1);
+
+    expect(tr.z).toBeCloseTo(20, 4);
+  });
+
+  it('detects missing sprite texture references and clears once resolved', async () => {
+    const { store, services } = await createHeadlessStudio();
+    const prop = store.createEntityFromTemplate('sprite', 300, 300, 'missing_custom_asset');
+    const missing = store.getMissingAssetRefs();
+
+    expect(missing.some((m) => m.entityId === prop.id && m.textureKey === 'missing_custom_asset')).toBe(true);
+
+    services.renderer.textures.register(
+      'missing_custom_asset',
+      services.renderer.textures.getOrFallback('missing_custom_asset').texture
+    );
+    const spr = prop.getComponent<SpriteComponent>('sprite')!;
+    expect(spr.textureKey).toBe('missing_custom_asset');
+    expect(store.getMissingAssetRefs().some((m) => m.entityId === prop.id)).toBe(false);
+  });
+
+  it('applies ambient and directional lighting changes in real time and supports undo', async () => {
+    const { store, services } = await createHeadlessStudio();
+    const initialSnap = store.runtimeScene.exportSnapshot(services)!;
+    const origAlpha = services.lighting.getAmbient().alpha;
+
+    store.previewSceneEnvironment((s) => {
+      s.lighting.ambientColor = 0x112233;
+      s.lighting.ambientAlpha = 0.62;
+      s.lighting.directionalAngle = 0.75;
+      s.lighting.directionalColor = 0xfbbf24;
+      s.lighting.directionalIntensity = 0.42;
+      s.lighting.shadowSoftness = 0.88;
+      s.lighting.lightFalloff = 1.65;
+    });
+
+    expect(services.lighting.getAmbient()).toEqual({ color: 0x112233, alpha: 0.62 });
+    expect(services.lighting.getDirectionalLight()).toEqual({
+      angleRad: 0.75,
+      color: 0xfbbf24,
+      intensity: 0.42,
+    });
+    expect(services.lighting.getShadowConfig().softness).toBeCloseTo(0.88, 4);
+    expect(services.lighting.getShadowConfig().falloff).toBeCloseTo(1.65, 4);
+
+    store.updateSceneEnvironment(
+      (s) => {
+        s.lighting.ambientAlpha = 0.62;
+        s.lighting.shadowSoftness = 0.88;
+        s.lighting.lightFalloff = 1.65;
+      },
+      'Atmosphere Tuning',
+      initialSnap
+    );
+
+    store.history.undo();
+    expect(services.lighting.getAmbient().alpha).toBeCloseTo(origAlpha, 4);
+    expect(services.lighting.getShadowConfig().falloff).toBeCloseTo(initialSnap.lighting.lightFalloff, 4);
   });
 });

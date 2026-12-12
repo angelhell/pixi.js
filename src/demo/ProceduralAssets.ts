@@ -4,8 +4,8 @@ import moonstoneSkyUrl from '../assets/images/moonstone_twilight_sky_17970342216
 import citadelSkyUrl from '../assets/images/citadel_golden_sky_1797034221858.jpg';
 import mossGroundUrl from '../assets/images/mossy_sanctuary_ground_1797034220469.jpg';
 import cobbleGroundUrl from '../assets/images/carved_courtyard_cobble_1797034221261.jpg';
-import runicGroundUrl from '../assets/images/ancient_ruin_stone_wall_1797036347072.jpg';
-import waterPoolUrl from '../assets/images/moonlit_water_pool_1797036347379.jpg';
+import runicGroundUrl from '../assets/images/ancient_ruin_stone_wall_1797084195296.jpg';
+import waterPoolUrl from '../assets/images/moonlit_water_pool_1797084194038.jpg';
 
 export function registerDemoManifestAssets(assets: AssetManager): void {
   assets.registerManifest({

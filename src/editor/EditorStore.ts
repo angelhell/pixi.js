@@ -507,6 +507,7 @@ export class EditorStore {
         directionalIntensity: 0.2,
         shadowOpacity: 0.44,
         shadowLength: 1.0,
+        shadowSoftness: 0.5,
         lightFalloff: 1.0,
         fogEnabled: true,
         fogDensity: 0.18,
@@ -916,40 +917,72 @@ export class EditorStore {
     });
   }
 
-  updateSceneEnvironment(mutator: (scene: SerializedScene) => void, label = 'Update Environment'): void {
+  previewSceneEnvironment(mutator: (scene: SerializedScene) => void): void {
+    const active = this.runtimeScene.getActiveSceneData();
+    if (!active) return;
+    mutator(active);
+    this.applySceneEnvironmentToServices(active);
+  }
+
+  applyAtmospherePreset(preset: ColorGradePreset): void {
+    this.updateSceneEnvironment((s) => {
+      applyAtmospherePresetToScene(s, preset);
+    }, `Atmosphere Preset: ${preset}`);
+  }
+
+  private applySceneEnvironmentToServices(s: SerializedScene): void {
+    const l = s.lighting;
+    this.services.lighting.setEnabled(l.enabled);
+    this.services.lighting.setAmbient(l.ambientColor, l.ambientAlpha);
+    this.services.lighting.setDirectionalLight(l.directionalAngle, l.directionalColor, l.directionalIntensity);
+    this.services.lighting.setShadowConfig(
+      l.shadowOpacity,
+      l.shadowLength,
+      l.lightFalloff,
+      l.shadowSoftness ?? 0.5
+    );
+    this.services.renderSync.setShadowStyle(
+      l.shadowOpacity,
+      l.shadowLength,
+      l.directionalAngle,
+      l.shadowSoftness ?? 0.5
+    );
+
+    this.services.fog.setFogEnabled(l.fogEnabled);
+    this.services.fog.setDensity(l.fogDensity);
+    this.services.fog.setColorGradePreset(l.gradingPreset as ColorGradePreset);
+    this.services.fog.applyQuality(this.services.engine.getQuality());
+    this.services.lighting.applyQuality(this.services.engine.getQuality());
+
+    this.services.particles.firefliesEnabled = l.firefliesEnabled;
+    this.services.particles.dustEnabled = l.dustEnabled;
+    this.services.particles.rainEnabled = l.rainEnabled;
+
+    this.services.world.setProjectionMode(s.projectionMode);
+    this.services.world.setBounds(s.bounds.width, s.bounds.height);
+
+    const active = this.runtimeScene.getActiveSceneData();
+    if (active && active !== s) {
+      active.lighting = structuredClone(s.lighting);
+      active.projectionMode = s.projectionMode;
+      active.bounds = { ...s.bounds };
+    }
+    this.services.renderSync.sync();
+  }
+
+  updateSceneEnvironment(
+    mutator: (scene: SerializedScene) => void,
+    label = 'Update Environment',
+    beforeOverride?: SerializedScene
+  ): void {
     const current = this.runtimeScene.exportSnapshot(this.services);
     if (!current) return;
-    const before = cloneScene(current);
+    const before = beforeOverride ? cloneScene(beforeOverride) : cloneScene(current);
     const after = cloneScene(current);
     mutator(after);
 
     const applyEnv = (s: SerializedScene): void => {
-      const l = s.lighting;
-      this.services.lighting.setEnabled(l.enabled);
-      this.services.lighting.setAmbient(l.ambientColor, l.ambientAlpha);
-      this.services.lighting.setDirectionalLight(l.directionalAngle, l.directionalColor, l.directionalIntensity);
-      this.services.lighting.setShadowConfig(l.shadowOpacity, l.shadowLength, l.lightFalloff);
-      this.services.renderSync.setShadowStyle(l.shadowOpacity, l.shadowLength, l.directionalAngle);
-
-      this.services.fog.setFogEnabled(l.fogEnabled);
-      this.services.fog.setDensity(l.fogDensity);
-      this.services.fog.setColorGradePreset(l.gradingPreset as ColorGradePreset);
-      this.services.fog.applyQuality(this.services.engine.getQuality());
-      this.services.lighting.applyQuality(this.services.engine.getQuality());
-
-      this.services.particles.firefliesEnabled = l.firefliesEnabled;
-      this.services.particles.dustEnabled = l.dustEnabled;
-      this.services.particles.rainEnabled = l.rainEnabled;
-
-      this.services.world.setProjectionMode(s.projectionMode);
-      this.services.world.setBounds(s.bounds.width, s.bounds.height);
-      const active = this.runtimeScene.getActiveSceneData();
-      if (active) {
-        active.lighting = structuredClone(s.lighting);
-        active.projectionMode = s.projectionMode;
-        active.bounds = { ...s.bounds };
-      }
-      this.services.renderSync.sync();
+      this.applySceneEnvironmentToServices(s);
       this.dirty = true;
     };
 
@@ -1009,4 +1042,84 @@ function sampleTrackValue(keyframes: Array<{ time: number; value: number }>, t: 
     }
   }
   return last.value;
+}
+
+export function applyAtmospherePresetToScene(s: SerializedScene, preset: ColorGradePreset): void {
+  if (preset === 'twilight') {
+    s.lighting = {
+      ...s.lighting,
+      enabled: true,
+      ambientColor: 0x071022,
+      ambientAlpha: 0.34,
+      directionalAngle: -0.62,
+      directionalColor: 0x7dd3fc,
+      directionalIntensity: 0.18,
+      shadowOpacity: 0.44,
+      shadowSoftness: 0.55,
+      lightFalloff: 1.0,
+      fogEnabled: true,
+      fogDensity: 0.2,
+      gradingPreset: 'twilight',
+      firefliesEnabled: true,
+      dustEnabled: true,
+      rainEnabled: false,
+    };
+  } else if (preset === 'golden') {
+    s.lighting = {
+      ...s.lighting,
+      enabled: true,
+      ambientColor: 0x160f24,
+      ambientAlpha: 0.22,
+      directionalAngle: -0.42,
+      directionalColor: 0xfbbf24,
+      directionalIntensity: 0.24,
+      shadowOpacity: 0.46,
+      shadowSoftness: 0.35,
+      lightFalloff: 1.15,
+      fogEnabled: true,
+      fogDensity: 0.14,
+      gradingPreset: 'golden',
+      firefliesEnabled: true,
+      dustEnabled: true,
+      rainEnabled: false,
+    };
+  } else if (preset === 'storm') {
+    s.lighting = {
+      ...s.lighting,
+      enabled: true,
+      ambientColor: 0x050a14,
+      ambientAlpha: 0.46,
+      directionalAngle: -0.85,
+      directionalColor: 0x60a5fa,
+      directionalIntensity: 0.12,
+      shadowOpacity: 0.52,
+      shadowSoftness: 0.78,
+      lightFalloff: 0.85,
+      fogEnabled: true,
+      fogDensity: 0.32,
+      gradingPreset: 'storm',
+      firefliesEnabled: false,
+      dustEnabled: false,
+      rainEnabled: true,
+    };
+  } else if (preset === 'clear') {
+    s.lighting = {
+      ...s.lighting,
+      enabled: true,
+      ambientColor: 0x0f172a,
+      ambientAlpha: 0.14,
+      directionalAngle: -0.35,
+      directionalColor: 0xe0f2fe,
+      directionalIntensity: 0.26,
+      shadowOpacity: 0.34,
+      shadowSoftness: 0.25,
+      lightFalloff: 1.05,
+      fogEnabled: false,
+      fogDensity: 0.08,
+      gradingPreset: 'clear',
+      firefliesEnabled: true,
+      dustEnabled: true,
+      rainEnabled: false,
+    };
+  }
 }
