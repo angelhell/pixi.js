@@ -1,0 +1,538 @@
+import { ForgeProject, SerializedEntity, SerializedScene } from '../world/SceneSerializer';
+
+export function buildDefaultForgeProject(): ForgeProject {
+  return {
+    version: '2.0',
+    id: 'moonstone_sanctuary_project',
+    name: 'Moonstone Sanctuary',
+    updatedAt: new Date().toISOString(),
+    activeSceneId: 'moonstone_sanctuary',
+    scenes: [buildMoonstoneSanctuaryScene(), buildCitadelTerraceScene()],
+  };
+}
+
+function buildMoonstoneSanctuaryScene(): SerializedScene {
+  const width = 22;
+  const height = 14;
+  const tileW = 96;
+  const tileH = 96;
+  const data: number[] = [];
+
+  for (let r = 0; r < height; r++) {
+    for (let c = 0; c < width; c++) {
+      const inPlaza = c >= 7 && c <= 14 && r >= 4 && r <= 9;
+      const onPath = (r === 7 && c >= 3 && c <= 18) || (c === 11 && r >= 2 && r <= 12);
+      data.push(inPlaza || onPath ? 2 : 1);
+    }
+  }
+
+  let eid = 1;
+  const entities: SerializedEntity[] = [];
+
+  // Playable Hero
+  entities.push({
+    id: eid++,
+    name: 'Wanderer',
+    tag: 'player',
+    folder: 'Actors',
+    parentId: null,
+    active: true,
+    visible: true,
+    locked: false,
+    transform: { x: 1056, y: 720, z: 0, scaleX: 1.18, scaleY: 1.18, rotation: 0 },
+    depth: { offset: 2, layerBias: 0, perspectiveScale: true, castShadow: true, shadowRadiusX: 16, shadowRadiusY: 6 },
+    sprite: { textureKey: 'hero:idle_0', layer: 'world25D', anchorX: 0.5, anchorY: 0.88, tint: 0xffffff, alpha: 1, flipX: false },
+    movement: { walkSpeed: 190, runSpeed: 300, dashSpeed: 540, facing: 'right', isPlayerControlled: true },
+    collider: {
+      bodyId: 'hero_body',
+      shape: 'circle',
+      width: 26,
+      height: 26,
+      radius: 14,
+      offsetX: 0,
+      offsetY: -4,
+      isStatic: false,
+      isSensor: false,
+      layer: 'PLAYER',
+    },
+    lightEmitter: {
+      lightId: 'hero_aura',
+      color: 0xfbbf24,
+      radius: 185,
+      intensity: 0.65,
+      offsetY: -36,
+      flickerSpeed: 6,
+      flickerAmount: 0.1,
+      enabled: true,
+    },
+    animation: { atlasId: 'hero', defaultClip: 'idle' },
+  });
+
+  // Shrines
+  const shrines = [
+    { name: 'WestMoonShrine', x: 560, y: 690 },
+    { name: 'NorthSanctumShrine', x: 1056, y: 360 },
+    { name: 'EastGroveShrine', x: 1560, y: 700 },
+  ];
+  for (const s of shrines) {
+    entities.push({
+      id: eid++,
+      name: s.name,
+      tag: 'shrine',
+      folder: 'Interactive',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: s.x, y: s.y, z: 0, scaleX: 1.15, scaleY: 1.15, rotation: 0 },
+      depth: { offset: 2, layerBias: 0, perspectiveScale: true, castShadow: true, shadowRadiusX: 28, shadowRadiusY: 11 },
+      sprite: { textureKey: 'shrine_dormant', layer: 'world25D', anchorX: 0.5, anchorY: 0.88, tint: 0xffffff, alpha: 1, flipX: false },
+      lightEmitter: {
+        lightId: `shrine_${s.name}`,
+        color: 0x64748b,
+        radius: 130,
+        intensity: 0.28,
+        offsetY: -55,
+        flickerSpeed: 3.5,
+        flickerAmount: 0.12,
+        enabled: true,
+      },
+      collider: {
+        bodyId: `shrine_${s.name}`,
+        shape: 'rect',
+        width: 48,
+        height: 28,
+        radius: 24,
+        offsetX: 0,
+        offsetY: -8,
+        isStatic: true,
+        isSensor: false,
+        layer: 'WORLD_STATIC',
+      },
+      interaction: {
+        prompt: `Awaken ${s.name} [E]`,
+        radius: 95,
+        action: 'awaken_shrine',
+        activated: false,
+        cooldown: 0.4,
+      },
+    });
+  }
+
+  // Lanterns
+  const lanterns = [
+    { name: 'PlazaLanternNW', x: 780, y: 580 },
+    { name: 'PlazaLanternNE', x: 1330, y: 580 },
+    { name: 'PlazaLanternSW', x: 780, y: 860 },
+    { name: 'PlazaLanternSE', x: 1330, y: 860 },
+    { name: 'WestPathLantern', x: 420, y: 740 },
+  ];
+  for (const l of lanterns) {
+    entities.push({
+      id: eid++,
+      name: l.name,
+      tag: 'light',
+      folder: 'Lighting',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: l.x, y: l.y, z: 0, scaleX: 1.05, scaleY: 1.05, rotation: 0 },
+      depth: { offset: 2, layerBias: 0, perspectiveScale: true, castShadow: true, shadowRadiusX: 12, shadowRadiusY: 5 },
+      sprite: { textureKey: 'lantern_post', layer: 'world25D', anchorX: 0.5, anchorY: 0.92, tint: 0xffffff, alpha: 1, flipX: false },
+      lightEmitter: {
+        lightId: `lantern_${l.name}`,
+        color: 0xf59e0b,
+        radius: 240,
+        intensity: 0.8,
+        offsetY: -76,
+        flickerSpeed: 7.5,
+        flickerAmount: 0.14,
+        enabled: true,
+      },
+      collider: {
+        bodyId: `lantern_${l.name}`,
+        shape: 'circle',
+        width: 18,
+        height: 18,
+        radius: 10,
+        offsetX: 0,
+        offsetY: -4,
+        isStatic: true,
+        isSensor: false,
+        layer: 'PROP',
+      },
+    });
+  }
+
+  // Architecture (Stone Arch + Pillars)
+  entities.push({
+    id: eid++,
+    name: 'SanctumNorthArch',
+    tag: 'architecture',
+    folder: 'Architecture',
+    parentId: null,
+    active: true,
+    visible: true,
+    locked: false,
+    transform: { x: 1056, y: 495, z: 0, scaleX: 1.12, scaleY: 1.12, rotation: 0 },
+    depth: { offset: 4, layerBias: 0, perspectiveScale: true, castShadow: true, shadowRadiusX: 44, shadowRadiusY: 12 },
+    sprite: { textureKey: 'stone_arch', layer: 'world25D', anchorX: 0.5, anchorY: 0.92, tint: 0xffffff, alpha: 1, flipX: false },
+  });
+
+  const pillars = [
+    { name: 'RuinPillarW1', x: 690, y: 450 },
+    { name: 'RuinPillarE1', x: 1420, y: 450 },
+    { name: 'RuinPillarW2', x: 690, y: 940 },
+    { name: 'RuinPillarE2', x: 1420, y: 940 },
+  ];
+  for (const p of pillars) {
+    entities.push({
+      id: eid++,
+      name: p.name,
+      tag: 'architecture',
+      folder: 'Architecture',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: p.x, y: p.y, z: 0, scaleX: 1.1, scaleY: 1.1, rotation: 0 },
+      depth: { offset: 2, layerBias: 0, perspectiveScale: true, castShadow: true, shadowRadiusX: 24, shadowRadiusY: 9 },
+      sprite: { textureKey: 'ruin_pillar', layer: 'world25D', anchorX: 0.5, anchorY: 0.88, tint: 0xffffff, alpha: 1, flipX: false },
+      collider: {
+        bodyId: `pillar_${p.name}`,
+        shape: 'rect',
+        width: 40,
+        height: 24,
+        radius: 20,
+        offsetX: 0,
+        offsetY: -6,
+        isStatic: true,
+        isSensor: false,
+        layer: 'WORLD_STATIC',
+      },
+    });
+  }
+
+  // Foliage (Elder Trees, Ferns, Bioluminescent Mushrooms)
+  const trees = [
+    { name: 'ElderPineNW', x: 350, y: 420 },
+    { name: 'ElderPineN', x: 640, y: 310 },
+    { name: 'ElderPineNE', x: 1510, y: 330 },
+    { name: 'ElderPineE', x: 1780, y: 540 },
+    { name: 'ElderPineSW', x: 460, y: 1020 },
+    { name: 'ElderPineSE', x: 1640, y: 1020 },
+    { name: 'ElderPineS', x: 1210, y: 1140 },
+  ];
+  for (const t of trees) {
+    entities.push({
+      id: eid++,
+      name: t.name,
+      tag: 'prop',
+      folder: 'Foliage',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: t.x, y: t.y, z: 0, scaleX: 1.18, scaleY: 1.18, rotation: 0 },
+      depth: { offset: 4, layerBias: 0, perspectiveScale: true, castShadow: true, shadowRadiusX: 36, shadowRadiusY: 12 },
+      sprite: { textureKey: 'elder_tree', layer: 'world25D', anchorX: 0.5, anchorY: 0.92, tint: 0xffffff, alpha: 1, flipX: false },
+      collider: {
+        bodyId: `tree_${t.name}`,
+        shape: 'circle',
+        width: 30,
+        height: 30,
+        radius: 16,
+        offsetX: 0,
+        offsetY: -8,
+        isStatic: true,
+        isSensor: false,
+        layer: 'WORLD_STATIC',
+      },
+    });
+  }
+
+  const accents = [
+    { name: 'FernPatchA', tex: 'fern_cluster', x: 520, y: 580 },
+    { name: 'FernPatchB', tex: 'fern_cluster', x: 1580, y: 610 },
+    { name: 'GlowFungiA', tex: 'glow_mushroom', x: 610, y: 840 },
+    { name: 'GlowFungiB', tex: 'glow_mushroom', x: 1470, y: 820 },
+  ];
+  for (const a of accents) {
+    entities.push({
+      id: eid++,
+      name: a.name,
+      tag: 'foliage',
+      folder: 'Foliage',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: a.x, y: a.y, z: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      depth: { offset: 0, layerBias: 0, perspectiveScale: false, castShadow: false, shadowRadiusX: 14, shadowRadiusY: 5 },
+      sprite: { textureKey: a.tex, layer: 'world25D', anchorX: 0.5, anchorY: 0.88, tint: 0xffffff, alpha: 1, flipX: false },
+    });
+  }
+
+  return {
+    id: 'moonstone_sanctuary',
+    name: 'Moonstone Sanctuary (2.5D)',
+    projectionMode: 'topdown-25d',
+    skyTextureKey: 'sky_elderwood',
+    ambientTrack: 'ambient_forest',
+    bounds: { width: width * tileW, height: height * tileH },
+    isoConfig: { tileWidth: 128, tileHeight: 64, originX: 0, originY: 120 },
+    camera: { x: 1056, y: 680, zoom: 1.0, followPlayer: true },
+    parallax: {
+      farTextureKey: 'parallax_ridges',
+      farFactorX: 0.22,
+      farFactorY: 0.14,
+      midTextureKey: 'parallax_treeline',
+      midFactorX: 0.45,
+      midFactorY: 0.25,
+    },
+    lighting: {
+      enabled: true,
+      ambientColor: 0x071022,
+      ambientAlpha: 0.34,
+      directionalAngle: -0.62,
+      directionalColor: 0x7dd3fc,
+      directionalIntensity: 0.18,
+      shadowOpacity: 0.44,
+      shadowLength: 1.0,
+      lightFalloff: 1.0,
+      fogEnabled: true,
+      fogDensity: 0.2,
+      gradingPreset: 'twilight',
+      firefliesEnabled: true,
+      dustEnabled: true,
+      rainEnabled: false,
+    },
+    tileLayer: {
+      name: 'ground',
+      width,
+      height,
+      tileWidth: tileW,
+      tileHeight: tileH,
+      data,
+      palette: { 1: 'ground_moss', 2: 'ground_cobble' },
+    },
+    layerVisibility: {},
+    entities,
+  };
+}
+
+function buildCitadelTerraceScene(): SerializedScene {
+  const width = 12;
+  const height = 12;
+  const data: number[] = [];
+
+  for (let r = 0; r < height; r++) {
+    for (let c = 0; c < width; c++) {
+      const inner = c >= 2 && c <= 9 && r >= 2 && r <= 9;
+      data.push(inner ? 1 : 2);
+    }
+  }
+
+  let eid = 100;
+  const entities: SerializedEntity[] = [
+    {
+      id: eid++,
+      name: 'Wanderer',
+      tag: 'player',
+      folder: 'Actors',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: 5.5, y: 5.5, z: 0, scaleX: 1.15, scaleY: 1.15, rotation: 0 },
+      depth: { offset: 2, layerBias: 0, perspectiveScale: false, castShadow: true, shadowRadiusX: 16, shadowRadiusY: 6 },
+      sprite: { textureKey: 'hero:idle_0', layer: 'world25D', anchorX: 0.5, anchorY: 0.88, tint: 0xffffff, alpha: 1, flipX: false },
+      movement: { walkSpeed: 3.4, runSpeed: 5.2, dashSpeed: 8.5, facing: 'right', isPlayerControlled: true },
+      collider: {
+        bodyId: 'iso_hero_body',
+        shape: 'circle',
+        width: 24,
+        height: 24,
+        radius: 13,
+        offsetX: 0,
+        offsetY: -4,
+        isStatic: false,
+        isSensor: false,
+        layer: 'PLAYER',
+      },
+      lightEmitter: {
+        lightId: 'iso_hero_aura',
+        color: 0xfbbf24,
+        radius: 170,
+        intensity: 0.58,
+        offsetY: -36,
+        flickerSpeed: 6,
+        flickerAmount: 0.1,
+        enabled: true,
+      },
+      animation: { atlasId: 'hero', defaultClip: 'idle' },
+    },
+    {
+      id: eid++,
+      name: 'CitadelAltarNorth',
+      tag: 'shrine',
+      folder: 'Interactive',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: 5.5, y: 3.2, z: 0, scaleX: 1.12, scaleY: 1.12, rotation: 0 },
+      depth: { offset: 4, layerBias: 0, perspectiveScale: false, castShadow: true, shadowRadiusX: 26, shadowRadiusY: 10 },
+      sprite: { textureKey: 'shrine_dormant', layer: 'world25D', anchorX: 0.5, anchorY: 0.88, tint: 0xffffff, alpha: 1, flipX: false },
+      lightEmitter: {
+        lightId: 'iso_shrine_n',
+        color: 0x38bdf8,
+        radius: 145,
+        intensity: 0.4,
+        offsetY: -50,
+        flickerSpeed: 3.5,
+        flickerAmount: 0.1,
+        enabled: true,
+      },
+      interaction: {
+        prompt: 'Awaken CitadelAltarNorth [E]',
+        radius: 90,
+        action: 'awaken_shrine',
+        activated: false,
+        cooldown: 0.4,
+      },
+    },
+    {
+      id: eid++,
+      name: 'CitadelAltarEast',
+      tag: 'shrine',
+      folder: 'Interactive',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: 8.2, y: 6.2, z: 0, scaleX: 1.12, scaleY: 1.12, rotation: 0 },
+      depth: { offset: 4, layerBias: 0, perspectiveScale: false, castShadow: true, shadowRadiusX: 26, shadowRadiusY: 10 },
+      sprite: { textureKey: 'shrine_dormant', layer: 'world25D', anchorX: 0.5, anchorY: 0.88, tint: 0xffffff, alpha: 1, flipX: false },
+      lightEmitter: {
+        lightId: 'iso_shrine_e',
+        color: 0x38bdf8,
+        radius: 145,
+        intensity: 0.4,
+        offsetY: -50,
+        flickerSpeed: 3.5,
+        flickerAmount: 0.1,
+        enabled: true,
+      },
+      interaction: {
+        prompt: 'Awaken CitadelAltarEast [E]',
+        radius: 90,
+        action: 'awaken_shrine',
+        activated: false,
+        cooldown: 0.4,
+      },
+    },
+    ...[
+      { name: 'IsoPillarNW', x: 3.0, y: 3.0 },
+      { name: 'IsoPillarNE', x: 8.0, y: 3.0 },
+      { name: 'IsoPillarSW', x: 3.0, y: 8.0 },
+      { name: 'IsoPillarSE', x: 8.0, y: 8.0 },
+    ].map((p) => ({
+      id: eid++,
+      name: p.name,
+      tag: 'architecture',
+      folder: 'Architecture',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: p.x, y: p.y, z: 0, scaleX: 1.05, scaleY: 1.05, rotation: 0 },
+      depth: { offset: 4, layerBias: 0, perspectiveScale: false, castShadow: true, shadowRadiusX: 22, shadowRadiusY: 9 },
+      sprite: { textureKey: 'ruin_pillar', layer: 'world25D' as const, anchorX: 0.5, anchorY: 0.88, tint: 0xffffff, alpha: 1, flipX: false },
+      collider: {
+        bodyId: `iso_${p.name}`,
+        shape: 'circle' as const,
+        width: 32,
+        height: 32,
+        radius: 18,
+        offsetX: 0,
+        offsetY: -4,
+        isStatic: true,
+        isSensor: false,
+        layer: 'WORLD_STATIC' as const,
+      },
+    })),
+    ...[
+      { name: 'IsoLanternW', x: 4.0, y: 5.5 },
+      { name: 'IsoLanternE', x: 7.0, y: 5.5 },
+    ].map((l) => ({
+      id: eid++,
+      name: l.name,
+      tag: 'light',
+      folder: 'Lighting',
+      parentId: null,
+      active: true,
+      visible: true,
+      locked: false,
+      transform: { x: l.x, y: l.y, z: 0, scaleX: 1.0, scaleY: 1.0, rotation: 0 },
+      depth: { offset: 2, layerBias: 0, perspectiveScale: false, castShadow: true, shadowRadiusX: 12, shadowRadiusY: 5 },
+      sprite: { textureKey: 'lantern_post', layer: 'world25D' as const, anchorX: 0.5, anchorY: 0.92, tint: 0xffffff, alpha: 1, flipX: false },
+      lightEmitter: {
+        lightId: `iso_${l.name}`,
+        color: 0xf59e0b,
+        radius: 220,
+        intensity: 0.74,
+        offsetY: -70,
+        flickerSpeed: 6.5,
+        flickerAmount: 0.12,
+        enabled: true,
+      },
+    })),
+  ];
+
+  return {
+    id: 'citadel_terrace',
+    name: 'Citadel Terrace (Iso)',
+    projectionMode: 'isometric',
+    skyTextureKey: 'sky_sanctum',
+    ambientTrack: 'ambient_sanctum',
+    bounds: { width: width * 128, height: height * 64 },
+    isoConfig: { tileWidth: 128, tileHeight: 64, originX: 0, originY: 120 },
+    camera: { x: 0, y: 460, zoom: 1.0, followPlayer: true },
+    parallax: {
+      farFactorX: 0.18,
+      farFactorY: 0.1,
+      midFactorX: 0.36,
+      midFactorY: 0.2,
+    },
+    lighting: {
+      enabled: true,
+      ambientColor: 0x160f24,
+      ambientAlpha: 0.24,
+      directionalAngle: -0.45,
+      directionalColor: 0xfbbf24,
+      directionalIntensity: 0.22,
+      shadowOpacity: 0.44,
+      shadowLength: 1.0,
+      lightFalloff: 1.0,
+      fogEnabled: true,
+      fogDensity: 0.16,
+      gradingPreset: 'golden',
+      firefliesEnabled: true,
+      dustEnabled: true,
+      rainEnabled: false,
+    },
+    tileLayer: {
+      name: 'ground',
+      width,
+      height,
+      tileWidth: 128,
+      tileHeight: 64,
+      data,
+      palette: { 1: 'iso_stone', 2: 'iso_moss' },
+    },
+    layerVisibility: {},
+    entities,
+  };
+}

@@ -22,6 +22,7 @@ export interface IRenderBackend {
   readonly sprites: SpriteRenderer;
   init(config: EngineConfig): Promise<void>;
   resize(width: number, height: number, resolutionScale?: number): void;
+  hasLayer(id: RenderLayerId): boolean;
   getLayer(id: RenderLayerId): Container;
   getRootStage(): Container;
   getCanvas(): HTMLCanvasElement | null;
@@ -104,6 +105,10 @@ export class PixiRenderer implements IRenderBackend {
     return this.app;
   }
 
+  hasLayer(id: RenderLayerId): boolean {
+    return this.layers.has(id);
+  }
+
   getLayer(id: RenderLayerId): Container {
     const layer = this.layers.get(id);
     if (!layer) {
@@ -133,20 +138,20 @@ export class PixiRenderer implements IRenderBackend {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     this.resolution = Math.max(0.5, Math.min(2, dpr * resolutionScale));
 
-    if (this.app) {
+    if (this.initialized && this.app?.renderer) {
       this.app.renderer.resolution = this.resolution;
       this.app.renderer.resize(this.width, this.height);
     }
   }
 
   setBackgroundColor(hex: number): void {
-    if (this.app) {
+    if (this.initialized && this.app?.renderer) {
       this.app.renderer.background.color = hex;
     }
   }
 
   render(): void {
-    if (!this.app || !this.initialized) return;
+    if (!this.initialized || !this.app?.renderer) return;
     this.app.render();
   }
 
@@ -218,6 +223,10 @@ export class HeadlessRenderBackend implements IRenderBackend {
   resize(width: number, height: number): void {
     this.width = width;
     this.height = height;
+  }
+
+  hasLayer(id: RenderLayerId): boolean {
+    return this.layers.has(id);
   }
 
   getLayer(id: RenderLayerId): Container {

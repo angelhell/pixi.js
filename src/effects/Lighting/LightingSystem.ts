@@ -32,6 +32,9 @@ export class LightingSystem {
   private directionalAngle = -0.55;
   private directionalColor = 0x9ec5ff;
   private directionalIntensity = 0.16;
+  private shadowOpacity = 0.44;
+  private shadowLength = 1.0;
+  private lightFalloff = 1.0;
   private elapsed = 0;
   private enabled = true;
 
@@ -46,11 +49,37 @@ export class LightingSystem {
     this.ambientAlpha = Math.min(0.85, Math.max(0, alpha));
   }
 
+  getAmbient(): { color: number; alpha: number } {
+    return { color: this.ambientColor, alpha: this.ambientAlpha };
+  }
+
   setDirectionalLight(angleRad: number, color: number, intensity: number): void {
     this.directionalAngle = angleRad;
     this.directionalColor = color;
-    this.directionalIntensity = Math.min(0.5, Math.max(0, intensity));
+    this.directionalIntensity = Math.min(0.65, Math.max(0, intensity));
     this.rebuildDirectionalShafts();
+  }
+
+  getDirectionalLight(): { angleRad: number; color: number; intensity: number } {
+    return {
+      angleRad: this.directionalAngle,
+      color: this.directionalColor,
+      intensity: this.directionalIntensity,
+    };
+  }
+
+  setShadowConfig(opacity: number, length: number, falloff = this.lightFalloff): void {
+    this.shadowOpacity = Math.min(0.9, Math.max(0, opacity));
+    this.shadowLength = Math.min(2.2, Math.max(0.4, length));
+    this.lightFalloff = Math.min(2.0, Math.max(0.4, falloff));
+  }
+
+  getShadowConfig(): { opacity: number; length: number; falloff: number } {
+    return {
+      opacity: this.shadowOpacity,
+      length: this.shadowLength,
+      falloff: this.lightFalloff,
+    };
   }
 
   setEnabled(enabled: boolean): void {
@@ -133,7 +162,7 @@ export class LightingSystem {
       spr.position.set(proj.x, proj.y);
       spr.tint = light.color;
       spr.alpha = Math.min(1, light.intensity * flicker);
-      const scale = (light.radius * 2) / Math.max(1, radialTex.width);
+      const scale = ((light.radius * 2 * this.lightFalloff) / Math.max(1, radialTex.width));
       spr.scale.set(scale * (0.96 + 0.04 * flicker));
     }
 
@@ -149,11 +178,13 @@ export class LightingSystem {
   private syncEntityLights(): void {
     if (!this.entities) return;
     const emitters = this.entities.query('transform', 'lightEmitter');
+    const activeIds = new Set<string>();
     for (const entity of emitters) {
       const transform = entity.getComponent<TransformComponent>('transform');
       const emitter = entity.getComponent<LightEmitterComponent>('lightEmitter');
       if (!transform || !emitter) continue;
 
+      activeIds.add(emitter.lightId);
       this.lights.set(emitter.lightId, {
         id: emitter.lightId,
         x: transform.x,
@@ -166,6 +197,11 @@ export class LightingSystem {
         flickerAmount: emitter.flickerAmount,
         enabled: emitter.enabled && entity.visible,
       });
+    }
+    for (const key of Array.from(this.lights.keys())) {
+      if (!activeIds.has(key) && !key.startsWith('scene_')) {
+        this.lights.delete(key);
+      }
     }
   }
 

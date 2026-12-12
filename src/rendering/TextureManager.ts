@@ -71,6 +71,10 @@ export class TextureManager {
     return Array.from(this.registry.values());
   }
 
+  listIds(): string[] {
+    return Array.from(this.registry.keys());
+  }
+
   getCount(): number {
     return this.registry.size;
   }

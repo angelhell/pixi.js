@@ -30,6 +30,7 @@ export interface SpriteSheetJSON {
 export class TextureAtlas {
   public readonly frames = new Map<string, Texture>();
   public readonly animations = new Map<string, Texture[]>();
+  private readonly animationFrameNames = new Map<string, string[]>();
 
   constructor(
     public readonly id: string,
@@ -56,11 +57,16 @@ export class TextureAtlas {
     if (sheet.animations) {
       for (const [animName, frameNames] of Object.entries(sheet.animations)) {
         const list: Texture[] = [];
+        const validNames: string[] = [];
         for (const frameName of frameNames) {
           const tex = this.frames.get(frameName);
-          if (tex) list.push(tex);
+          if (tex) {
+            list.push(tex);
+            validNames.push(frameName);
+          }
         }
         this.animations.set(animName, list);
+        this.animationFrameNames.set(animName, validNames);
       }
     }
   }
@@ -97,6 +103,10 @@ export class TextureAtlas {
 
   getAnimationFrames(name: string): Texture[] {
     return this.animations.get(name) ?? [];
+  }
+
+  frameNamesByClip(name: string): string[] {
+    return this.animationFrameNames.get(name) ?? [];
   }
 
   listFrameNames(): string[] {

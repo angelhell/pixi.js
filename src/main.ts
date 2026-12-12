@@ -5,16 +5,24 @@ import { AudioManager } from './audio/AudioManager';
 import { Camera } from './camera/Camera';
 import { CameraController } from './camera/CameraController';
 import { Engine } from './core/Engine';
-import { DebugDashboard } from './debug/DebugDashboard';
-import { DemoHud } from './demo/DemoHud';
-import { DemoSceneServices, ElderwoodScene } from './demo/ElderwoodScene';
+import { buildDefaultForgeProject } from './demo/DefaultProject';
 import { generateProceduralDemoAssets, registerDemoManifestAssets } from './demo/ProceduralAssets';
-import { SanctumIsoScene } from './demo/SanctumIsoScene';
+import { AnimationEditor } from './editor/AnimationEditor';
+import { AssetBrowser } from './editor/AssetBrowser';
+import { ConsolePanel } from './editor/Console';
+import { DiagnosticsPanel, SceneInfoPanel } from './editor/DebugTools';
+import { EditorShell } from './editor/EditorShell';
+import { BottomDockTab, EditorStore } from './editor/EditorStore';
+import { Inspector } from './editor/Inspector';
+import { LightingEditor } from './editor/LightingEditor';
+import { EditorModals } from './editor/Modals';
+import { SceneHierarchy } from './editor/SceneHierarchy';
+import { Toolbar } from './editor/Toolbar';
+import { Viewport } from './editor/Viewport';
 import { FogSystem } from './effects/Fog/FogSystem';
 import { LightingSystem } from './effects/Lighting/LightingSystem';
 import { ParticleSystem } from './effects/Particles/ParticleSystem';
 import { EntityManager } from './entities/EntityManager';
-import { MovementComponent, TransformComponent } from './entities/components';
 import { AnimationSystem } from './entities/systems/AnimationSystem';
 import { InteractionSystem } from './entities/systems/InteractionSystem';
 import { MovementSystem } from './entities/systems/MovementSystem';
@@ -24,38 +32,34 @@ import { InputManager } from './input/InputManager';
 import { MatterPhysicsAdapter } from './physics/PhysicsAdapter';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { PixiRenderer } from './rendering/Renderer';
-import { SaveManager } from './storage/SaveManager';
+import { PlayController } from './runtime/PlayController';
+import { RuntimeInput } from './runtime/RuntimeInput';
+import { RuntimeRenderer } from './runtime/RuntimeRenderer';
+import { RuntimeScene, RuntimeServices } from './runtime/RuntimeScene';
 import { SettingsManager } from './storage/SettingsManager';
-import { SceneManager } from './world/SceneManager';
 import { World } from './world/World';
 
 async function bootstrap(): Promise<void> {
   const appRoot = document.getElementById('app');
-  const viewport = document.getElementById('engine-viewport');
-  if (!appRoot || !viewport) {
-    throw new Error('Missing #app or #engine-viewport root element.');
+  if (!appRoot) {
+    throw new Error('Missing #app root element.');
   }
-
-  const width = viewport.clientWidth || window.innerWidth || 1280;
-  const height = viewport.clientHeight || window.innerHeight || 720;
 
   const settings = new SettingsManager();
   const restoredSettings = settings.restore();
 
   const engine = new Engine({
-    width,
-    height,
-    mountElement: viewport,
+    width: window.innerWidth || 1280,
+    height: window.innerHeight || 720,
     quality: restoredSettings.quality,
     enableDevTools: true,
-    backgroundColor: 0x070b14,
+    backgroundColor: 0x090b0f,
   });
 
   const renderer = new PixiRenderer();
-  const camera = new Camera(width, height);
+  const camera = new Camera(engine.config.width, engine.config.height);
   const cameraController = new CameraController(camera);
   const world = new World(renderer, camera, cameraController, 'topdown-25d');
-  const sceneManager = new SceneManager(engine, renderer, world);
 
   const assets = new AssetManager(renderer.textures, engine.events);
   const audio = new AudioManager(engine.events);
@@ -74,32 +78,97 @@ async function bootstrap(): Promise<void> {
   const lighting = new LightingSystem(renderer, world.coordinates, entities);
   const particles = new ParticleSystem(renderer, camera);
   const fog = new FogSystem(renderer);
-  const saveManager = new SaveManager();
 
-  let debugDashboard: DebugDashboard | null = null;
+  const runtimeScene = new RuntimeScene();
+  const runtimeInput = new RuntimeInput(input, audio);
 
-  const hud = new DemoHud({
-    onSwitchScene: (sceneId) => {
-      void sceneManager.switchTo(sceneId);
+  let runtimeOverlay: RuntimeRenderer | null = null;
+  let editorViewport: Viewport | null = null;
+  let toolbar: Toolbar | null = null;
+
+  const services: RuntimeServices = {
+    engine,
+    renderer,
+    world,
+    entities,
+    physics,
+    assets,
+    lighting,
+    particles,
+    fog,
+    audio,
+    movementSystem,
+    physicsSync,
+    renderSync,
+    onObjectiveProgress: (activated, total, msg) => {
+      runtimeOverlay?.setObjective(activated, total);
+      if (msg) runtimeOverlay?.showToast(msg);
     },
-    onToggleDebug: () => {
-      debugDashboard?.toggle();
-    },
+  };
+
+  const playController = new PlayController(runtimeScene, runtimeInput, services);
+  const defaultProject = buildDefaultForgeProject();
+  const store = new EditorStore(defaultProject, services, runtimeScene, playController);
+  store.console.installGlobalCapture();
+
+  // Mount Desktop IDE Shell (MODE A: Editor by default)
+  const shell = new EditorShell(store);
+  const mounts = shell.mount(appRoot);
+
+  const modals = new EditorModals(mounts.modalEl, store);
+  toolbar = new Toolbar(store, {
+    onOpenProjectModal: () => void modals.openProjectsModal(),
+    onNewSceneModal: () => modals.openNewSceneModal(),
+    onExportJsonModal: () => modals.openExportJsonModal(),
+    onImportJsonModal: () => modals.openImportJsonModal(),
+    onTogglePanel: (panel) => shell.togglePanel(panel),
+    onResetLayout: () => shell.resetLayout(),
+  });
+
+  editorViewport = new Viewport(store);
+  const pixiCanvasHost = editorViewport.mount(mounts.viewportPaneEl);
+  engine.config.mountElement = pixiCanvasHost;
+  engine.config.width = pixiCanvasHost.clientWidth || 800;
+  engine.config.height = pixiCanvasHost.clientHeight || 500;
+  camera.setViewport(engine.config.width, engine.config.height);
+
+  // Runtime Play Mode HUD Overlay mounted inside viewport pane
+  runtimeOverlay = new RuntimeRenderer({
+    onPauseToggle: () => playController.togglePause(),
+    onRestart: () => playController.restart(),
+    onStop: () => playController.stop(),
+    onFullscreenToggle: () => playController.setFullscreen(!playController.isFullscreen()),
+    onToggleColliders: () => store.toggleColliders(),
     onToggleMute: () => {
       const muted = audio.toggleMute();
       settings.update({ audio: { ...settings.getSettings().audio, muted } });
       settings.persist();
-      return muted;
+      runtimeOverlay?.setMuted(muted);
     },
   });
+  runtimeOverlay.mount(mounts.viewportPaneEl);
+  runtimeOverlay.setMuted(restoredSettings.audio.muted);
+  audio.setMuted(restoredSettings.audio.muted);
 
-  // Register modular Engine systems with deterministic priorities
+  playController.subscribe((st) => {
+    runtimeOverlay?.setVisible(st.mode === 'play', runtimeScene.getActiveSceneData());
+    runtimeOverlay?.setPaused(st.playStatus === 'paused');
+    if (st.mode === 'play') {
+      const c = runtimeScene.getActivatedCount();
+      runtimeOverlay?.setObjective(c.activated, c.total);
+    } else {
+      runtimeOverlay?.setPrompt(null);
+      store.notify();
+    }
+  });
+
+  // Register Engine Systems
   engine.registerSystem(
     {
       name: 'RendererSystem',
       init: async () => {
         await renderer.init(engine.config);
-        input.attach(renderer.getCanvas() ?? viewport);
+        input.attach(pixiCanvasHost);
       },
       render: () => {
         renderer.render();
@@ -112,54 +181,62 @@ async function bootstrap(): Promise<void> {
     10
   );
 
+  let perfAccum = 0;
   engine.registerSystem(
     {
-      name: 'SimulationAndPhysicsSystem',
+      name: 'ForgeWorkspaceAndRuntimeSystem',
       fixedUpdate: (fixedDt) => {
-        movementSystem.fixedUpdate(fixedDt);
-        physicsAdapter.step(fixedDt);
-        physicsSync.fixedUpdate();
-        sceneManager.fixedUpdate(fixedDt);
+        if (playController.getMode() === 'play' && playController.getPlayStatus() === 'playing') {
+          movementSystem.fixedUpdate(fixedDt);
+          physicsAdapter.step(fixedDt);
+          physicsSync.fixedUpdate();
+        }
       },
-      update: (dt, elapsed) => {
-        input.update();
+      update: (dt) => {
+        const mode = playController.getMode();
+        const isPlaying = mode === 'play' && playController.getPlayStatus() === 'playing';
 
-        // Zoom via wheel or +/- keys
-        const wheel = input.pointer.getState().wheelDeltaY;
-        if (Math.abs(wheel) > 0.1) {
-          cameraController.zoomBy(-Math.sign(wheel) * 0.08);
-        }
-        if (input.isActionActive('zoomIn')) cameraController.zoomBy(0.9 * dt);
-        if (input.isActionActive('zoomOut')) cameraController.zoomBy(-0.9 * dt);
-
-        if (input.wasActionJustPressed('toggleDebug', true) && engine.config.enableDevTools) {
-          debugDashboard?.toggle();
-        }
-        if (input.wasActionJustPressed('switchScene', true)) {
-          const currentId = sceneManager.getCurrentScene()?.id;
-          void sceneManager.switchTo(currentId === 'elderwood' ? 'sanctum' : 'elderwood');
+        if (mode === 'play') {
+          runtimeInput.update(() => playController.togglePause());
+          const wheel = input.pointer.getState().wheelDeltaY;
+          if (Math.abs(wheel) > 0.1) {
+            cameraController.zoomBy(-Math.sign(wheel) * 0.08);
+          }
         }
 
-        // Dash sound feedback
-        if (input.wasActionJustPressed('dash')) {
-          audio.play('dash');
+        if (isPlaying) {
+          interactionSystem.update(dt);
+          animationSystem.update(dt);
+          const nearest = interactionSystem.getNearest();
+          runtimeOverlay?.setPrompt(nearest ? nearest.interaction.prompt : null);
         }
 
-        interactionSystem.update(dt);
-        animationSystem.update(dt);
-        sceneManager.update(dt, elapsed);
+        world.update(dt);
         renderSync.sync();
+
+        // Keep skybox scaled to active viewport
+        const sky = renderer.getLayer('skybox').children[0];
+        if (sky) {
+          sky.width = engine.config.width;
+          sky.height = engine.config.height;
+        }
 
         const quality = engine.getQuality();
         lighting.update(dt, quality);
         particles.update(dt, quality);
         fog.update(dt, quality);
 
-        const nearest = interactionSystem.getNearest();
-        hud.setInteractionPrompt(nearest ? nearest.interaction.prompt : null);
-        debugDashboard?.update(dt);
+        editorViewport?.renderOverlay();
 
-        input.endFrame();
+        perfAccum += dt;
+        if (perfAccum >= 0.25) {
+          perfAccum = 0;
+          toolbar?.updatePerf(engine.loop.getStats().fps, entities.getAll().length);
+        }
+
+        if (mode === 'play') {
+          runtimeInput.endFrame();
+        }
       },
       destroy: () => {
         animations.clear();
@@ -167,7 +244,6 @@ async function bootstrap(): Promise<void> {
         fog.destroy();
         lighting.clear();
         particles.clear();
-        sceneManager.destroy();
         audio.destroy();
       },
     },
@@ -188,127 +264,106 @@ async function bootstrap(): Promise<void> {
     settings.persist();
   });
 
-  engine.events.on('scene:changed', ({ to }) => {
-    const scene = sceneManager.getScene(to);
-    if (scene) {
-      hud.setActiveScene(scene.id, scene.name);
+  engine.events.on('engine:error', ({ source, error }) => {
+    store.console.push('error', source, error.message);
+  });
+
+  // Global Editor Keyboard Shortcuts
+  window.addEventListener('keydown', (ev) => {
+    const t = ev.target as HTMLElement | null;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+
+    if (ev.key === 'F5') {
+      ev.preventDefault();
+      if (playController.getMode() === 'play') playController.stop();
+      else {
+        store.syncCurrentSceneIntoProject();
+        playController.play(undefined, true);
+      }
+      return;
     }
+
+    if (playController.getMode() === 'play' || typing) return;
+
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+      ev.preventDefault();
+      if (ev.shiftKey) store.history.redo();
+      else store.history.undo();
+    } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') {
+      ev.preventDefault();
+      store.history.redo();
+    } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+      ev.preventDefault();
+      void store.saveProject();
+    } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'd') {
+      ev.preventDefault();
+      const sel = store.getSelectedEntityId();
+      if (sel !== null) store.duplicateEntity(sel);
+    } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
+      const sel = store.getSelectedEntityId();
+      if (sel !== null) store.deleteEntity(sel);
+    } else if (ev.key.toLowerCase() === 'q') store.setTool('select');
+    else if (ev.key.toLowerCase() === 'w') store.setTool('move');
+    else if (ev.key.toLowerCase() === 'e') store.setTool('rotate');
+    else if (ev.key.toLowerCase() === 'r') store.setTool('scale');
+    else if (ev.key.toLowerCase() === 't') store.setTool('tile');
+    else if (ev.key.toLowerCase() === 'g') store.toggleGrid();
   });
 
   await engine.init();
 
-  // Load demo backdrop images + procedural alpha-transparent spritesheets
   registerDemoManifestAssets(assets);
-  await assets.loadGroup('demo-backdrops');
-  generateProceduralDemoAssets(assets);
+  await assets.loadGroup('environment-sky');
+  await assets.loadGroup('terrain-tiles');
+  await generateProceduralDemoAssets(assets);
 
-  audio.setMuted(restoredSettings.audio.muted);
-  hud.setMuted(restoredSettings.audio.muted);
+  // Mount Editor Panels after renderer layers & initial assets exist
+  toolbar.mount(mounts.toolbarEl);
+  const hierarchy = new SceneHierarchy(store);
+  hierarchy.mount(mounts.leftEl);
+  const inspector = new Inspector(store);
+  inspector.mount(mounts.rightEl);
 
-  const elderwoodScene = new ElderwoodScene();
-  const sanctumScene = new SanctumIsoScene();
+  const assetBrowser = new AssetBrowser(store);
+  const animEditor = new AnimationEditor(store);
+  const lightingEditor = new LightingEditor(store);
+  const consolePanel = new ConsolePanel(store.console);
+  const diagnosticsPanel = new DiagnosticsPanel(store);
+  const sceneInfoPanel = new SceneInfoPanel(store);
 
-  const services: DemoSceneServices = {
-    entities,
-    physics,
-    assets,
-    lighting,
-    particles,
-    fog,
-    audio,
-    movementSystem,
-    physicsSync,
-    renderSync,
-    onShrineProgress: (activated, total) => {
-      hud.setShrineProgress(activated.length, total);
-    },
+  let activeDockTab: BottomDockTab | null = null;
+  const mountBottomTab = (tab: BottomDockTab): void => {
+    if (activeDockTab === tab) return;
+    assetBrowser.unmount();
+    animEditor.unmount();
+    lightingEditor.unmount();
+    consolePanel.unmount();
+    diagnosticsPanel.unmount();
+    sceneInfoPanel.unmount();
+    mounts.dockContentEl.innerHTML = '';
+
+    activeDockTab = tab;
+    if (tab === 'assets') assetBrowser.mount(mounts.dockContentEl);
+    else if (tab === 'animation') animEditor.mount(mounts.dockContentEl);
+    else if (tab === 'lighting') lightingEditor.mount(mounts.dockContentEl);
+    else if (tab === 'console') consolePanel.mount(mounts.dockContentEl);
+    else if (tab === 'diagnostics') diagnosticsPanel.mount(mounts.dockContentEl);
+    else if (tab === 'scene') sceneInfoPanel.mount(mounts.dockContentEl);
   };
+  mountBottomTab(store.getBottomTab());
+  store.subscribe(() => mountBottomTab(store.getBottomTab()));
 
-  sceneManager.setServices(services as unknown as Record<string, unknown>);
-  sceneManager.register(elderwoodScene);
-  sceneManager.register(sanctumScene);
-
-  hud.mount(appRoot, engine.config.enableDevTools);
-
-  if (engine.config.enableDevTools) {
-    debugDashboard = new DebugDashboard({
-      engine,
-      renderer,
-      world,
-      sceneManager,
-      entities,
-      physics,
-      assets,
-      lighting,
-      particles,
-      fog,
-      audio,
-      onExportTiled: () => {
-        const map = world.getActiveMap();
-        return map ? world.tiled.stringify(map, true) : '{}';
-      },
-      onImportTiled: (jsonText) => {
-        try {
-          const parsed = world.tiled.parse(jsonText, 'imported-tiled-map');
-          if (parsed.projectionMode === 'topdown-25d') {
-            elderwoodScene.setCustomMap(parsed);
-            void sceneManager.switchTo('elderwood');
-            hud.showToast('Imported Tiled map into Elderwood');
-          } else {
-            hud.showToast(`Parsed isometric Tiled map (${parsed.width}x${parsed.height})`);
-          }
-        } catch (err) {
-          hud.showToast(err instanceof Error ? err.message : 'Invalid Tiled JSON');
-        }
-      },
-      onSaveSlot: async () => {
-        const player = entities.findByTag('player')[0];
-        const tr = player?.getComponent<TransformComponent>('transform');
-        const mv = player?.getComponent<MovementComponent>('movement');
-        const currentId = sceneManager.getCurrentScene()?.id ?? 'elderwood';
-        await saveManager.save('autosave', {
-          sceneId: currentId,
-          player: {
-            x: tr?.x ?? 0,
-            y: tr?.y ?? 0,
-            z: tr?.z ?? 0,
-            facing: mv?.facing ?? 'right',
-          },
-          activatedShrines: elderwoodScene.getActivatedShrines(),
-          weatherEnabled: particles.rainEnabled,
-          gradingPreset: fog.getColorGradePreset(),
-        });
-        hud.showToast('Saved state to IndexedDB slot');
-      },
-      onLoadSlot: async () => {
-        const loaded = await saveManager.load('autosave');
-        if (!loaded) {
-          hud.showToast('No saved slot found');
-          return;
-        }
-        elderwoodScene.setActivatedShrines(loaded.activatedShrines);
-        particles.rainEnabled = loaded.weatherEnabled;
-        fog.setColorGradePreset(loaded.gradingPreset);
-        await sceneManager.switchTo(loaded.sceneId);
-        const player = entities.findByTag('player')[0];
-        const tr = player?.getComponent<TransformComponent>('transform');
-        const mv = player?.getComponent<MovementComponent>('movement');
-        if (tr) {
-          tr.x = loaded.player.x;
-          tr.y = loaded.player.y;
-          tr.z = loaded.player.z;
-          const proj = world.coordinates.project25D(tr.x, tr.y, 0);
-          physics.setBodyPosition('hero_body', proj.x, proj.y);
-        }
-        if (mv) mv.facing = loaded.player.facing;
-        hud.showToast('Restored saved state');
-      },
-    });
-    debugDashboard.mount(appRoot);
+  // Load saved project if user previously saved default workspace, else open default Moonstone Sanctuary
+  const saved = await store.projectStore.loadProject(defaultProject.id);
+  if (saved) {
+    store.loadForgeProject(saved);
+    store.console.push('info', 'Workspace', `Restored project "${saved.name}" from storage`);
+  } else {
+    store.loadSceneById(defaultProject.activeSceneId);
   }
 
-  await sceneManager.switchTo('elderwood', { fadeDuration: 0 });
   engine.start();
+  store.console.push('info', 'PIXI FORGE', 'Studio initialized in Editor Mode');
 }
 
 void bootstrap();

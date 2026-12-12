@@ -1,0 +1,400 @@
+import { AnimationStateMachine } from '../animation/AnimationStateMachine';
+import { SpriteAnimationPlayer } from '../animation/SpriteAnimation';
+import { AssetManager } from '../assets/AssetManager';
+import { ProjectionMode } from '../core/EngineConfig';
+import { CollisionLayerName } from '../physics/CollisionLayers';
+import { ColorGradePreset } from '../rendering/Filters/ColorGradingFilter';
+import { RenderLayerId } from '../rendering/RenderLayers';
+import {
+  AnimationComponent,
+  ColliderComponent,
+  createCollider,
+  createDepth,
+  createInteraction,
+  createLightEmitter,
+  createMovement,
+  createSprite,
+  createTransform,
+  DepthComponent,
+  InteractionComponent,
+  LightEmitterComponent,
+  MovementComponent,
+  SpriteComponent,
+  TransformComponent,
+} from '../entities/components';
+import { Entity } from '../entities/Entity';
+import { EntityManager } from '../entities/EntityManager';
+
+export interface SerializedTransform {
+  x: number;
+  y: number;
+  z: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number;
+}
+
+export interface SerializedDepth {
+  offset: number;
+  layerBias: number;
+  perspectiveScale: boolean;
+  castShadow: boolean;
+  shadowRadiusX: number;
+  shadowRadiusY: number;
+}
+
+export interface SerializedSprite {
+  textureKey: string;
+  layer: RenderLayerId;
+  anchorX: number;
+  anchorY: number;
+  tint: number;
+  alpha: number;
+  flipX: boolean;
+  glowColor?: number;
+  glowIntensity?: number;
+}
+
+export interface SerializedCollider {
+  bodyId: string;
+  shape: 'rect' | 'circle';
+  width: number;
+  height: number;
+  radius: number;
+  offsetX: number;
+  offsetY: number;
+  isStatic: boolean;
+  isSensor: boolean;
+  layer: CollisionLayerName;
+}
+
+export interface SerializedLightEmitter {
+  lightId: string;
+  color: number;
+  radius: number;
+  intensity: number;
+  offsetY: number;
+  flickerSpeed: number;
+  flickerAmount: number;
+  enabled: boolean;
+}
+
+export interface SerializedMovement {
+  walkSpeed: number;
+  runSpeed: number;
+  dashSpeed: number;
+  facing: 'left' | 'right';
+  isPlayerControlled: boolean;
+}
+
+export interface SerializedInteraction {
+  prompt: string;
+  radius: number;
+  action: string;
+  activated: boolean;
+  cooldown: number;
+}
+
+export interface SerializedAnimation {
+  atlasId: string;
+  defaultClip: string;
+  fpsMap?: Record<string, number>;
+}
+
+export interface SerializedEntity {
+  id: number;
+  name: string;
+  tag: string;
+  folder: string;
+  parentId: number | null;
+  active: boolean;
+  visible: boolean;
+  locked: boolean;
+  transform?: SerializedTransform;
+  depth?: SerializedDepth;
+  sprite?: SerializedSprite;
+  collider?: SerializedCollider;
+  lightEmitter?: SerializedLightEmitter;
+  movement?: SerializedMovement;
+  interaction?: SerializedInteraction;
+  animation?: SerializedAnimation;
+}
+
+export interface SerializedTileLayer {
+  name: string;
+  width: number;
+  height: number;
+  tileWidth: number;
+  tileHeight: number;
+  data: number[];
+  palette: Record<number, string>;
+}
+
+export interface SerializedSceneLighting {
+  enabled: boolean;
+  ambientColor: number;
+  ambientAlpha: number;
+  directionalAngle: number;
+  directionalColor: number;
+  directionalIntensity: number;
+  shadowOpacity: number;
+  shadowLength: number;
+  lightFalloff: number;
+  fogEnabled: boolean;
+  fogDensity: number;
+  gradingPreset: ColorGradePreset;
+  firefliesEnabled: boolean;
+  dustEnabled: boolean;
+  rainEnabled: boolean;
+}
+
+export interface SerializedScene {
+  id: string;
+  name: string;
+  projectionMode: ProjectionMode;
+  skyTextureKey: string;
+  ambientTrack: string;
+  bounds: { width: number; height: number };
+  isoConfig: { tileWidth: number; tileHeight: number; originX: number; originY: number };
+  camera: {
+    x: number;
+    y: number;
+    zoom: number;
+    followPlayer: boolean;
+  };
+  parallax: {
+    farTextureKey?: string;
+    farFactorX: number;
+    farFactorY: number;
+    midTextureKey?: string;
+    midFactorX: number;
+    midFactorY: number;
+  };
+  lighting: SerializedSceneLighting;
+  tileLayer: SerializedTileLayer;
+  layerVisibility: Partial<Record<RenderLayerId, boolean>>;
+  entities: SerializedEntity[];
+}
+
+export interface ForgeProject {
+  version: string;
+  id: string;
+  name: string;
+  updatedAt: string;
+  activeSceneId: string;
+  scenes: SerializedScene[];
+  customClips?: Record<
+    string,
+    {
+      atlasId: string;
+      name: string;
+      frames: string[];
+      fps: number;
+      loop: boolean;
+      events?: Record<number, string>;
+    }
+  >;
+}
+
+export function serializeEntity(entity: Entity): SerializedEntity {
+  const tr = entity.getComponent<TransformComponent>('transform');
+  const depth = entity.getComponent<DepthComponent>('depth');
+  const sprite = entity.getComponent<SpriteComponent>('sprite');
+  const collider = entity.getComponent<ColliderComponent>('collider');
+  const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
+  const move = entity.getComponent<MovementComponent>('movement');
+  const interact = entity.getComponent<InteractionComponent>('interaction');
+  const anim = entity.getComponent<AnimationComponent>('animation');
+
+  let serializedAnim: SerializedAnimation | undefined;
+  if (anim) {
+    const fpsMap: Record<string, number> = {};
+    for (const clipName of anim.player.listClipNames()) {
+      const c = anim.player.getClip(clipName);
+      if (c) fpsMap[clipName] = c.fps;
+    }
+    serializedAnim = {
+      atlasId: sprite?.textureKey.split(':')[0] ?? 'hero',
+      defaultClip: anim.player.getCurrentClipName() ?? 'idle',
+      fpsMap,
+    };
+  }
+
+  return {
+    id: entity.id,
+    name: entity.name,
+    tag: entity.tag,
+    folder: entity.folder,
+    parentId: entity.parentId,
+    active: entity.active,
+    visible: entity.visible,
+    locked: entity.locked,
+    transform: tr
+      ? {
+          x: tr.x,
+          y: tr.y,
+          z: tr.z,
+          scaleX: tr.scaleX,
+          scaleY: tr.scaleY,
+          rotation: tr.rotation,
+        }
+      : undefined,
+    depth: depth
+      ? {
+          offset: depth.offset,
+          layerBias: depth.layerBias,
+          perspectiveScale: depth.perspectiveScale,
+          castShadow: depth.castShadow,
+          shadowRadiusX: depth.shadowRadiusX,
+          shadowRadiusY: depth.shadowRadiusY,
+        }
+      : undefined,
+    sprite: sprite
+      ? {
+          textureKey: sprite.textureKey,
+          layer: sprite.layer,
+          anchorX: sprite.anchorX,
+          anchorY: sprite.anchorY,
+          tint: sprite.tint,
+          alpha: sprite.alpha,
+          flipX: sprite.flipX,
+          glowColor: sprite.glowColor,
+          glowIntensity: sprite.glowIntensity,
+        }
+      : undefined,
+    collider: collider
+      ? {
+          bodyId: collider.bodyId,
+          shape: collider.shape,
+          width: collider.width,
+          height: collider.height,
+          radius: collider.radius,
+          offsetX: collider.offsetX,
+          offsetY: collider.offsetY,
+          isStatic: collider.isStatic,
+          isSensor: collider.isSensor,
+          layer: collider.layer,
+        }
+      : undefined,
+    lightEmitter: light
+      ? {
+          lightId: light.lightId,
+          color: light.color,
+          radius: light.radius,
+          intensity: light.intensity,
+          offsetY: light.offsetY,
+          flickerSpeed: light.flickerSpeed,
+          flickerAmount: light.flickerAmount,
+          enabled: light.enabled,
+        }
+      : undefined,
+    movement: move
+      ? {
+          walkSpeed: move.walkSpeed,
+          runSpeed: move.runSpeed,
+          dashSpeed: move.dashSpeed,
+          facing: move.facing,
+          isPlayerControlled: move.isPlayerControlled,
+        }
+      : undefined,
+    interaction: interact
+      ? {
+          prompt: interact.prompt,
+          radius: interact.radius,
+          action: interact.action,
+          activated: interact.activated,
+          cooldown: interact.cooldown,
+        }
+      : undefined,
+    animation: serializedAnim,
+  };
+}
+
+export function hydrateEntity(
+  data: SerializedEntity,
+  entities: EntityManager,
+  assets?: AssetManager
+): Entity {
+  const entity = entities.createEntity(data.name, data.tag);
+  entity.active = data.active;
+  entity.visible = data.visible;
+  entity.locked = data.locked;
+  entity.parentId = data.parentId;
+  entity.folder = data.folder || 'Scene';
+
+  if (data.transform) {
+    entity.addComponent(
+      createTransform(
+        data.transform.x,
+        data.transform.y,
+        data.transform.z,
+        data.transform.scaleX,
+        data.transform.scaleY,
+        data.transform.rotation
+      )
+    );
+  }
+  if (data.depth) {
+    entity.addComponent(createDepth(data.depth));
+  }
+  if (data.sprite) {
+    entity.addComponent(createSprite(data.sprite.textureKey, data.sprite));
+  }
+  if (data.collider) {
+    entity.addComponent(
+      createCollider({
+        ...data.collider,
+        bodyId: `${data.collider.bodyId}_${entity.id}`,
+      })
+    );
+  }
+  if (data.lightEmitter) {
+    entity.addComponent(
+      createLightEmitter({
+        ...data.lightEmitter,
+        lightId: `${data.lightEmitter.lightId}_${entity.id}`,
+      })
+    );
+  }
+  if (data.movement) {
+    entity.addComponent(createMovement(data.movement));
+  }
+  if (data.interaction) {
+    entity.addComponent(createInteraction(data.interaction));
+  }
+  if (data.animation) {
+    const atlas = assets?.getAtlas(data.animation.atlasId);
+    const player = new SpriteAnimationPlayer();
+    if (atlas) {
+      for (const clipName of atlas.animations.keys()) {
+        player.addClip({
+          name: clipName,
+          frames: atlas.getAnimationFrames(clipName),
+          fps: data.animation.fpsMap?.[clipName] ?? (clipName === 'run' ? 13 : clipName === 'walk' ? 10 : 6),
+          loop: clipName !== 'interact',
+        });
+      }
+      player.play(data.animation.defaultClip || 'idle');
+    }
+    const sm = new AnimationStateMachine('idle');
+    sm.defineState({ name: 'idle', clipName: 'idle', speedScale: 1 });
+    sm.defineState({ name: 'walk', clipName: 'walk', speedScale: 1 });
+    sm.defineState({ name: 'run', clipName: 'run', speedScale: 1.1 });
+    sm.defineState({ name: 'dash', clipName: 'dash', speedScale: 1.2 });
+    sm.defineState({
+      name: 'interact',
+      clipName: 'interact',
+      speedScale: 1,
+      lockedUntilComplete: true,
+      minDuration: 0.25,
+    });
+    const animComp: AnimationComponent = { type: 'animation', player, stateMachine: sm };
+    entity.addComponent(animComp);
+  }
+
+  return entity;
+}
+
+export function cloneScene(scene: SerializedScene): SerializedScene {
+  return structuredClone(scene);
+}

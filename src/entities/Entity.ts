@@ -3,6 +3,9 @@ import { BaseComponent, ComponentType } from './Component';
 export class Entity {
   public active = true;
   public visible = true;
+  public locked = false;
+  public parentId: number | null = null;
+  public folder = 'Scene';
   private components = new Map<ComponentType, BaseComponent>();
 
   constructor(

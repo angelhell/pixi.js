@@ -59,6 +59,12 @@ export class Keyboard {
     this.justReleasedKeys.clear();
   }
 
+  clear(): void {
+    this.downKeys.clear();
+    this.justPressedKeys.clear();
+    this.justReleasedKeys.clear();
+  }
+
   simulatePress(code: string): void {
     if (!this.downKeys.has(code)) {
       this.justPressedKeys.add(code);

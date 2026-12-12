@@ -1,0 +1,503 @@
+import { CollisionLayerName } from '../physics/CollisionLayers';
+import { RenderLayerId } from '../rendering/RenderLayers';
+import {
+  AnimationComponent,
+  ColliderComponent,
+  createCollider,
+  createLightEmitter,
+  DepthComponent,
+  LightEmitterComponent,
+  SpriteComponent,
+  TransformComponent,
+} from '../entities/components';
+import { Entity } from '../entities/Entity';
+import { serializeEntity } from '../world/SceneSerializer';
+import { EditorStore } from './EditorStore';
+
+const RENDER_LAYERS: RenderLayerId[] = [
+  'ground',
+  'decals',
+  'shadows',
+  'world25D',
+  'foreground',
+  'lighting',
+];
+
+const COLLISION_LAYERS: CollisionLayerName[] = [
+  'DEFAULT',
+  'PLAYER',
+  'WORLD_STATIC',
+  'PROP',
+  'TRIGGER',
+];
+
+export class Inspector {
+  private root: HTMLElement | null = null;
+  private unsub: (() => void) | null = null;
+
+  constructor(private readonly store: EditorStore) {}
+
+  mount(parent: HTMLElement): void {
+    this.root = parent;
+    this.unsub = this.store.subscribe(() => this.render());
+    this.render();
+  }
+
+  unmount(): void {
+    this.unsub?.();
+    this.unsub = null;
+    this.root = null;
+  }
+
+  private render(): void {
+    if (!this.root) return;
+    const entity = this.store.getSelectedEntity();
+
+    if (!entity) {
+      this.renderSceneInspector();
+      return;
+    }
+
+    const tr = entity.getComponent<TransformComponent>('transform');
+    const spr = entity.getComponent<SpriteComponent>('sprite');
+    const depth = entity.getComponent<DepthComponent>('depth');
+    const col = entity.getComponent<ColliderComponent>('collider');
+    const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
+    const anim = entity.getComponent<AnimationComponent>('animation');
+
+    const textureKeys = this.store.services.renderer.textures.listIds();
+
+    this.root.innerHTML = `
+      <div class="pf-panel-header">
+        <span>Inspector</span>
+        <span class="pf-num text-[10px] text-blue-400">ID #${entity.id}</span>
+      </div>
+      <div class="pf-panel-body !p-0">
+        <div class="pf-section">
+          <div class="pf-section-title"><span>Entity</span></div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Name</span>
+            <input class="pf-input" type="text" value="${escapeAttr(entity.name)}" data-ins="name" />
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Tag / Folder</span>
+            <div class="grid grid-cols-2 gap-1.5">
+              <input class="pf-input" type="text" value="${escapeAttr(entity.tag)}" data-ins="tag" />
+              <input class="pf-input" type="text" value="${escapeAttr(entity.folder)}" data-ins="folder" />
+            </div>
+          </div>
+          <div class="flex items-center gap-4 text-[11px] pt-1">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" ${entity.visible ? 'checked' : ''} data-ins="visible" /> Visible
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" ${entity.locked ? 'checked' : ''} data-ins="locked" /> Locked
+            </label>
+          </div>
+        </div>
+
+        ${
+          tr
+            ? `<div class="pf-section">
+                <div class="pf-section-title"><span>Transform</span></div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Position (X/Y)</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="1" value="${tr.x}" data-ins="tx" />
+                    <input class="pf-input" type="number" step="1" value="${tr.y}" data-ins="ty" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Elevation Z</span>
+                  <input class="pf-input" type="number" step="1" value="${tr.z}" data-ins="tz" />
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Rotation (deg)</span>
+                  <input class="pf-input" type="number" step="1" value="${Math.round((tr.rotation * 180) / Math.PI)}" data-ins="trot" />
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Scale (X/Y)</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="0.05" min="0.1" max="5" value="${tr.scaleX}" data-ins="tsx" />
+                    <input class="pf-input" type="number" step="0.05" min="0.1" max="5" value="${tr.scaleY}" data-ins="tsy" />
+                  </div>
+                </div>
+              </div>`
+            : ''
+        }
+
+        ${
+          spr
+            ? `<div class="pf-section">
+                <div class="pf-section-title"><span>Sprite &amp; Layer</span></div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Texture</span>
+                  <select class="pf-select" data-ins="tex">
+                    ${textureKeys
+                      .map((k) => `<option value="${escapeAttr(k)}" ${k === spr.textureKey ? 'selected' : ''}>${escapeHtml(k)}</option>`)
+                      .join('')}
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Render Layer</span>
+                  <select class="pf-select" data-ins="layer">
+                    ${RENDER_LAYERS.map((l) => `<option value="${l}" ${l === spr.layer ? 'selected' : ''}>${l}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Anchor (X/Y)</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="0.05" min="0" max="1" value="${spr.anchorX}" data-ins="ax" />
+                    <input class="pf-input" type="number" step="0.05" min="0" max="1" value="${spr.anchorY}" data-ins="ay" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Tint / Alpha</span>
+                  <div class="flex items-center gap-2">
+                    <input type="color" class="h-6 w-10 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer" value="${numToHex(spr.tint)}" data-ins="tint" />
+                    <input class="pf-input" type="number" step="0.05" min="0" max="1" value="${spr.alpha}" data-ins="alpha" />
+                  </div>
+                </div>
+                <label class="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                  <input type="checkbox" ${spr.flipX ? 'checked' : ''} data-ins="flipX" /> Flip Horizontal
+                </label>
+              </div>`
+            : ''
+        }
+
+        ${
+          depth
+            ? `<div class="pf-section">
+                <div class="pf-section-title"><span>2.5D Depth &amp; Shadow</span></div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Depth Offset</span>
+                  <input class="pf-input" type="number" step="1" value="${depth.offset}" data-ins="doff" />
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Layer Bias</span>
+                  <input class="pf-input" type="number" step="1" value="${depth.layerBias}" data-ins="dbias" />
+                </div>
+                <div class="flex items-center gap-4 text-[11px] pt-0.5">
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" ${depth.perspectiveScale ? 'checked' : ''} data-ins="dpersp" /> Perspective
+                  </label>
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" ${depth.castShadow ? 'checked' : ''} data-ins="dshad" /> Cast Shadow
+                  </label>
+                </div>
+              </div>`
+            : ''
+        }
+
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Light Emitter</span>
+            ${
+              !light
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="light">Add Light</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="lightEmitter">Remove</button>`
+            }
+          </div>
+          ${
+            light
+              ? `<div class="pf-field-row">
+                  <span class="pf-field-label">Color / On</span>
+                  <div class="flex items-center gap-2">
+                    <input type="color" class="h-6 w-10 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer" value="${numToHex(light.color)}" data-ins="lcol" />
+                    <label class="flex items-center gap-1.5 text-[11px]">
+                      <input type="checkbox" ${light.enabled ? 'checked' : ''} data-ins="lon" /> Enabled
+                    </label>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Radius / Int</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="10" min="20" max="600" value="${light.radius}" data-ins="lrad" />
+                    <input class="pf-input" type="number" step="0.05" min="0" max="1" value="${light.intensity}" data-ins="lint" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Flicker Spd/Amt</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="0.5" min="0" max="20" value="${light.flickerSpeed}" data-ins="lfspd" />
+                    <input class="pf-input" type="number" step="0.02" min="0" max="0.5" value="${light.flickerAmount}" data-ins="lfamt" />
+                  </div>
+                </div>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No point light attached.</div>`
+          }
+        </div>
+
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Physics Collider</span>
+            ${
+              !col
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="collider">Add Collider</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="collider">Remove</button>`
+            }
+          </div>
+          ${
+            col
+              ? `<div class="pf-field-row">
+                  <span class="pf-field-label">Shape / Layer</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <select class="pf-select" data-ins="cshape">
+                      <option value="rect" ${col.shape === 'rect' ? 'selected' : ''}>Rect</option>
+                      <option value="circle" ${col.shape === 'circle' ? 'selected' : ''}>Circle</option>
+                    </select>
+                    <select class="pf-select" data-ins="clayer">
+                      ${COLLISION_LAYERS.map((l) => `<option value="${l}" ${l === col.layer ? 'selected' : ''}>${l}</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">${col.shape === 'circle' ? 'Radius' : 'Size (W/H)'}</span>
+                  ${
+                    col.shape === 'circle'
+                      ? `<input class="pf-input" type="number" step="1" min="4" max="200" value="${col.radius}" data-ins="crad" />`
+                      : `<div class="grid grid-cols-2 gap-1.5">
+                          <input class="pf-input" type="number" step="2" min="4" max="400" value="${col.width}" data-ins="cw" />
+                          <input class="pf-input" type="number" step="2" min="4" max="400" value="${col.height}" data-ins="ch" />
+                        </div>`
+                  }
+                </div>
+                <div class="flex items-center gap-4 text-[11px]">
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" ${col.isStatic ? 'checked' : ''} data-ins="cstatic" /> Static
+                  </label>
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" ${col.isSensor ? 'checked' : ''} data-ins="csensor" /> Sensor
+                  </label>
+                </div>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No collider attached.</div>`
+          }
+        </div>
+
+        ${
+          anim
+            ? `<div class="pf-section">
+                <div class="pf-section-title">
+                  <span>Animation</span>
+                  <button class="pf-btn pf-btn-surface !h-[20px]" data-open-anim-tab>Open Editor</button>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Active Clip</span>
+                  <select class="pf-select" data-ins="aclip">
+                    ${anim.player
+                      .listClipNames()
+                      .map((c) => `<option value="${c}" ${c === anim.player.getCurrentClipName() ? 'selected' : ''}>${c}</option>`)
+                      .join('')}
+                  </select>
+                </div>
+              </div>`
+            : ''
+        }
+      </div>
+    `;
+
+    this.wireEntityListeners(entity);
+  }
+
+  private renderSceneInspector(): void {
+    if (!this.root) return;
+    const meta = this.store.runtimeScene.getActiveSceneData() ?? this.store.getActiveSceneMeta();
+    const world = this.store.services.world;
+    const bounds = world.getBounds();
+
+    this.root.innerHTML = `
+      <div class="pf-panel-header">
+        <span>Scene Inspector</span>
+        <span class="text-[10px] text-[var(--pf-text-muted)]">No Entity Selected</span>
+      </div>
+      <div class="pf-panel-body !p-0">
+        <div class="pf-section">
+          <div class="pf-section-title"><span>World &amp; Projection</span></div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Scene Name</span>
+            <span class="text-[11px] font-medium truncate">${escapeHtml(meta?.name ?? 'Scene')}</span>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Projection</span>
+            <select class="pf-select" data-sc-proj>
+              <option value="topdown-25d" ${world.getProjectionMode() === 'topdown-25d' ? 'selected' : ''}>Top-Down 2.5D</option>
+              <option value="isometric" ${world.getProjectionMode() === 'isometric' ? 'selected' : ''}>Isometric 2:1</option>
+            </select>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Bounds (W/H)</span>
+            <div class="grid grid-cols-2 gap-1.5">
+              <input class="pf-input" type="number" step="64" value="${bounds.width}" data-sc-bw />
+              <input class="pf-input" type="number" step="64" value="${bounds.height}" data-sc-bh />
+            </div>
+          </div>
+        </div>
+        <div class="pf-section">
+          <div class="pf-section-title"><span>Editor Camera</span></div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Position</span>
+            <div class="grid grid-cols-2 gap-1.5 pf-num text-[11px] text-[var(--pf-text-dim)]">
+              <span>X: ${world.camera.x.toFixed(0)}</span>
+              <span>Y: ${world.camera.y.toFixed(0)}</span>
+            </div>
+          </div>
+          <div class="pf-field-row">
+            <span class="pf-field-label">Zoom</span>
+            <input class="pf-input" type="number" step="0.1" min="0.4" max="2.5" value="${world.camera.zoom.toFixed(2)}" data-sc-zoom />
+          </div>
+        </div>
+        <div class="pf-section text-[11px] text-[var(--pf-text-muted)] space-y-1.5">
+          <div class="text-[var(--pf-text-dim)] font-semibold">Quick Tips</div>
+          <div>Click any sprite in the viewport or Hierarchy to inspect components.</div>
+          <div>Middle-drag or Space+Drag to pan; Wheel to zoom.</div>
+          <div>Drag assets from the bottom Asset Browser directly onto the scene.</div>
+        </div>
+      </div>
+    `;
+
+    this.root.querySelector<HTMLSelectElement>('[data-sc-proj]')?.addEventListener('change', (ev) => {
+      const mode = (ev.target as HTMLSelectElement).value as 'topdown-25d' | 'isometric';
+      this.store.updateSceneEnvironment((s) => {
+        s.projectionMode = mode;
+      }, `Set Projection ${mode}`);
+      const active = this.store.runtimeScene.getActiveSceneData();
+      if (active) this.store.runtimeScene.rebuildTiles(active, this.store.services);
+    });
+
+    const bwInput = this.root.querySelector<HTMLInputElement>('[data-sc-bw]');
+    const bhInput = this.root.querySelector<HTMLInputElement>('[data-sc-bh]');
+    const applyBounds = (): void => {
+      const w = Number(bwInput?.value ?? bounds.width);
+      const h = Number(bhInput?.value ?? bounds.height);
+      this.store.updateSceneEnvironment((s) => {
+        s.bounds = { width: Math.max(256, w), height: Math.max(256, h) };
+      }, 'Resize World Bounds');
+    };
+    bwInput?.addEventListener('change', applyBounds);
+    bhInput?.addEventListener('change', applyBounds);
+
+    this.root.querySelector<HTMLInputElement>('[data-sc-zoom]')?.addEventListener('change', (ev) => {
+      this.store.services.world.camera.setZoom(Number((ev.target as HTMLInputElement).value));
+    });
+  }
+
+  private wireEntityListeners(entity: Entity): void {
+    if (!this.root) return;
+    const commit = (label: string, mutator: (e: Entity) => void): void => {
+      const before = serializeEntity(entity);
+      this.store.commitEntitySnapshotChange(entity.id, label, before, mutator);
+    };
+
+    const bindVal = (sel: string, event: 'change' | 'input', handler: (el: HTMLInputElement | HTMLSelectElement) => void): void => {
+      const el = this.root?.querySelector<HTMLInputElement | HTMLSelectElement>(sel);
+      el?.addEventListener(event, () => handler(el));
+    };
+
+    bindVal('[data-ins="name"]', 'change', (el) => commit(`Rename ${entity.name}`, (e) => { e.name = el.value.trim() || e.name; }));
+    bindVal('[data-ins="tag"]', 'change', (el) => commit(`Change Tag`, (e) => { e.tag = el.value.trim() || 'default'; }));
+    bindVal('[data-ins="folder"]', 'change', (el) => commit(`Change Folder`, (e) => { e.folder = el.value.trim() || 'Scene'; }));
+    bindVal('[data-ins="visible"]', 'change', (el) => commit(`Toggle Visible`, (e) => { e.visible = (el as HTMLInputElement).checked; }));
+    bindVal('[data-ins="locked"]', 'change', (el) => commit(`Toggle Locked`, (e) => { e.locked = (el as HTMLInputElement).checked; }));
+
+    bindVal('[data-ins="tx"]', 'change', (el) => commit(`Edit Position X`, (e) => { const t = e.getComponent<TransformComponent>('transform'); if (t) t.x = Number(el.value); }));
+    bindVal('[data-ins="ty"]', 'change', (el) => commit(`Edit Position Y`, (e) => { const t = e.getComponent<TransformComponent>('transform'); if (t) t.y = Number(el.value); }));
+    bindVal('[data-ins="tz"]', 'change', (el) => commit(`Edit Elevation Z`, (e) => { const t = e.getComponent<TransformComponent>('transform'); if (t) t.z = Number(el.value); }));
+    bindVal('[data-ins="trot"]', 'change', (el) => commit(`Edit Rotation`, (e) => { const t = e.getComponent<TransformComponent>('transform'); if (t) t.rotation = (Number(el.value) * Math.PI) / 180; }));
+    bindVal('[data-ins="tsx"]', 'change', (el) => commit(`Edit Scale X`, (e) => { const t = e.getComponent<TransformComponent>('transform'); if (t) t.scaleX = Number(el.value); }));
+    bindVal('[data-ins="tsy"]', 'change', (el) => commit(`Edit Scale Y`, (e) => { const t = e.getComponent<TransformComponent>('transform'); if (t) t.scaleY = Number(el.value); }));
+
+    bindVal('[data-ins="tex"]', 'change', (el) => commit(`Change Texture`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.textureKey = el.value; }));
+    bindVal('[data-ins="layer"]', 'change', (el) => commit(`Change Layer`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.layer = el.value as RenderLayerId; }));
+    bindVal('[data-ins="ax"]', 'change', (el) => commit(`Edit Anchor X`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.anchorX = Number(el.value); }));
+    bindVal('[data-ins="ay"]', 'change', (el) => commit(`Edit Anchor Y`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.anchorY = Number(el.value); }));
+    bindVal('[data-ins="tint"]', 'change', (el) => commit(`Change Tint`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.tint = hexToNum(el.value); }));
+    bindVal('[data-ins="alpha"]', 'change', (el) => commit(`Change Alpha`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.alpha = Math.min(1, Math.max(0, Number(el.value))); }));
+    bindVal('[data-ins="flipX"]', 'change', (el) => commit(`Toggle FlipX`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.flipX = (el as HTMLInputElement).checked; }));
+
+    bindVal('[data-ins="doff"]', 'change', (el) => commit(`Edit Depth Offset`, (e) => { const d = e.getComponent<DepthComponent>('depth'); if (d) d.offset = Number(el.value); }));
+    bindVal('[data-ins="dbias"]', 'change', (el) => commit(`Edit Layer Bias`, (e) => { const d = e.getComponent<DepthComponent>('depth'); if (d) d.layerBias = Number(el.value); }));
+    bindVal('[data-ins="dpersp"]', 'change', (el) => commit(`Toggle Perspective`, (e) => { const d = e.getComponent<DepthComponent>('depth'); if (d) d.perspectiveScale = (el as HTMLInputElement).checked; }));
+    bindVal('[data-ins="dshad"]', 'change', (el) => commit(`Toggle Shadow`, (e) => { const d = e.getComponent<DepthComponent>('depth'); if (d) d.castShadow = (el as HTMLInputElement).checked; }));
+
+    bindVal('[data-ins="lcol"]', 'change', (el) => commit(`Light Color`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.color = hexToNum(el.value); }));
+    bindVal('[data-ins="lon"]', 'change', (el) => commit(`Light Toggle`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.enabled = (el as HTMLInputElement).checked; }));
+    bindVal('[data-ins="lrad"]', 'change', (el) => commit(`Light Radius`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.radius = Number(el.value); }));
+    bindVal('[data-ins="lint"]', 'change', (el) => commit(`Light Intensity`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.intensity = Number(el.value); }));
+    bindVal('[data-ins="lfspd"]', 'change', (el) => commit(`Light Flicker Speed`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.flickerSpeed = Number(el.value); }));
+    bindVal('[data-ins="lfamt"]', 'change', (el) => commit(`Light Flicker Amount`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.flickerAmount = Number(el.value); }));
+
+    bindVal('[data-ins="cshape"]', 'change', (el) => commit(`Collider Shape`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.shape = el.value as 'rect' | 'circle'; }));
+    bindVal('[data-ins="clayer"]', 'change', (el) => commit(`Collider Layer`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.layer = el.value as CollisionLayerName; }));
+    bindVal('[data-ins="crad"]', 'change', (el) => commit(`Collider Radius`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.radius = Number(el.value); }));
+    bindVal('[data-ins="cw"]', 'change', (el) => commit(`Collider Width`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.width = Number(el.value); }));
+    bindVal('[data-ins="ch"]', 'change', (el) => commit(`Collider Height`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.height = Number(el.value); }));
+    bindVal('[data-ins="cstatic"]', 'change', (el) => commit(`Collider Static`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.isStatic = (el as HTMLInputElement).checked; }));
+    bindVal('[data-ins="csensor"]', 'change', (el) => commit(`Collider Sensor`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.isSensor = (el as HTMLInputElement).checked; }));
+
+    bindVal('[data-ins="aclip"]', 'change', (el) => {
+      const a = entity.getComponent<AnimationComponent>('animation');
+      if (a) {
+        a.player.play(el.value, true);
+        this.store.services.renderSync.sync();
+      }
+    });
+
+    this.root.querySelector('[data-ins-add="light"]')?.addEventListener('click', () => {
+      commit(`Add Light Emitter`, (e) => {
+        e.addComponent(
+          createLightEmitter({
+            lightId: `ent_light_${e.id}`,
+            color: 0xf59e0b,
+            radius: 190,
+            intensity: 0.72,
+          })
+        );
+      });
+    });
+
+    this.root.querySelector('[data-ins-add="collider"]')?.addEventListener('click', () => {
+      commit(`Add Collider`, (e) => {
+        e.addComponent(
+          createCollider({
+            bodyId: `ent_col_${e.id}`,
+            shape: 'rect',
+            width: 36,
+            height: 24,
+            radius: 18,
+            offsetX: 0,
+            offsetY: -4,
+            isStatic: true,
+            isSensor: false,
+            layer: 'PROP',
+          })
+        );
+      });
+    });
+
+    this.root.querySelectorAll('[data-ins-rem]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const comp = btn.getAttribute('data-ins-rem') as 'lightEmitter' | 'collider';
+        commit(`Remove ${comp}`, (e) => e.removeComponent(comp));
+      });
+    });
+
+    this.root.querySelector('[data-open-anim-tab]')?.addEventListener('click', () => {
+      this.store.setBottomTab('animation');
+    });
+  }
+}
+
+function numToHex(num: number): string {
+  return `#${(num >>> 0).toString(16).padStart(6, '0').slice(-6)}`;
+}
+
+function hexToNum(hex: string): number {
+  return parseInt(hex.replace('#', ''), 16) || 0xffffff;
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeAttr(text: string): string {
+  return escapeHtml(text).replace(/"/g, '&quot;');
+}
