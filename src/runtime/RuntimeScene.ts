@@ -11,6 +11,8 @@ import {
   InteractionComponent,
   LightEmitterComponent,
   MovementComponent,
+  PARTICLE_EMITTER_PRESETS,
+  ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
 } from '../entities/components';
@@ -320,6 +322,17 @@ export class RuntimeScene {
       light.color = 0x38bdf8;
       light.radius = 275;
       light.intensity = 0.92;
+    }
+    const emitter = shrine.getComponent<ParticleEmitterComponent>('particleEmitter');
+    if (emitter) {
+      Object.assign(emitter, PARTICLE_EMITTER_PRESETS.aura, {
+        preset: 'aura',
+        enabled: true,
+        color: 0x38bdf8,
+        secondaryColor: 0xe0f2fe,
+        rate: 22,
+        offsetY: -54,
+      });
     }
     if (tr) {
       const p = services.world.coordinates.project25D(tr.x, tr.y, tr.z);

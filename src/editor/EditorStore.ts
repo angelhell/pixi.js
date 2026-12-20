@@ -6,9 +6,11 @@ import {
   createCollider,
   createDepth,
   createLightEmitter,
+  createParticleEmitter,
   createSprite,
   createTransform,
   LightEmitterComponent,
+  ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
 } from '../entities/components';
@@ -32,7 +34,7 @@ import { ConsoleService } from './Console';
 export type EditorTool = 'select' | 'move' | 'rotate' | 'scale' | 'tile';
 export type ViewportDisplayMode = 'shaded' | 'wireframe' | 'depth';
 export type BottomDockTab = 'assets' | 'animation' | 'timeline' | 'lighting' | 'console' | 'diagnostics' | 'scene';
-export type EntityTemplateKind = 'sprite' | 'light' | 'shrine' | 'collider' | 'tree' | 'pillar' | 'empty';
+export type EntityTemplateKind = 'sprite' | 'light' | 'shrine' | 'collider' | 'tree' | 'pillar' | 'emitter' | 'empty';
 
 export interface MissingAssetRef {
   entityId: number;
@@ -584,6 +586,30 @@ export class EditorStore {
               flickerSpeed: 7,
               flickerAmount: 0.14,
             }),
+            particleEmitter: createParticleEmitter({
+              emitterId: `lantern_fx_${uid}`,
+              preset: 'embers',
+              offsetY: -72,
+              rate: 10,
+              radius: 10,
+            }),
+          };
+        case 'emitter':
+          return {
+            id: 0,
+            name: `ParticleFX_${uid}`,
+            tag: 'fx',
+            folder: 'Effects',
+            parentId: null,
+            active: true,
+            visible: true,
+            locked: false,
+            transform: createTransform(x, y, 0, 1, 1, 0),
+            particleEmitter: createParticleEmitter({
+              emitterId: `fx_${uid}`,
+              preset: 'embers',
+              offsetY: 0,
+            }),
           };
         case 'shrine':
           return {
@@ -604,6 +630,13 @@ export class EditorStore {
               radius: 150,
               intensity: 0.45,
               offsetY: -54,
+            }),
+            particleEmitter: createParticleEmitter({
+              emitterId: `shrine_fx_${uid}`,
+              preset: 'aura',
+              offsetY: -52,
+              rate: 12,
+              radius: 24,
             }),
             collider: createCollider({
               bodyId: `shrine_${uid}`,
@@ -896,6 +929,22 @@ export class EditorStore {
       entity.addComponent(createLightEmitter({ ...data.lightEmitter, lightId: `${data.lightEmitter.lightId}_${entity.id}` }));
     } else if (light && !data.lightEmitter) {
       entity.removeComponent('lightEmitter');
+    }
+
+    const emitter = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
+    if (emitter && data.particleEmitter) {
+      const keepEmitterId = emitter.emitterId;
+      Object.assign(emitter, data.particleEmitter);
+      emitter.emitterId = keepEmitterId;
+    } else if (!emitter && data.particleEmitter) {
+      entity.addComponent(
+        createParticleEmitter({
+          ...data.particleEmitter,
+          emitterId: `${data.particleEmitter.emitterId}_${entity.id}`,
+        })
+      );
+    } else if (emitter && !data.particleEmitter) {
+      entity.removeComponent('particleEmitter');
     }
   }
 

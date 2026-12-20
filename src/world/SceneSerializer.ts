@@ -13,12 +13,15 @@ import {
   createInteraction,
   createLightEmitter,
   createMovement,
+  createParticleEmitter,
   createSprite,
   createTransform,
   DepthComponent,
   InteractionComponent,
   LightEmitterComponent,
   MovementComponent,
+  ParticleEmitterComponent,
+  ParticleEmitterPreset,
   SpriteComponent,
   TransformComponent,
 } from '../entities/components';
@@ -80,6 +83,26 @@ export interface SerializedLightEmitter {
   enabled: boolean;
 }
 
+export interface SerializedParticleEmitter {
+  emitterId: string;
+  preset: ParticleEmitterPreset;
+  enabled: boolean;
+  color: number;
+  secondaryColor: number;
+  rate: number;
+  life: number;
+  speed: number;
+  spread: number;
+  direction: number;
+  gravity: number;
+  radius: number;
+  size: number;
+  alpha: number;
+  offsetX: number;
+  offsetY: number;
+  blendMode: 'add' | 'normal';
+}
+
 export interface SerializedMovement {
   walkSpeed: number;
   runSpeed: number;
@@ -116,6 +139,7 @@ export interface SerializedEntity {
   sprite?: SerializedSprite;
   collider?: SerializedCollider;
   lightEmitter?: SerializedLightEmitter;
+  particleEmitter?: SerializedParticleEmitter;
   movement?: SerializedMovement;
   interaction?: SerializedInteraction;
   animation?: SerializedAnimation;
@@ -228,6 +252,7 @@ export function serializeEntity(entity: Entity): SerializedEntity {
   const sprite = entity.getComponent<SpriteComponent>('sprite');
   const collider = entity.getComponent<ColliderComponent>('collider');
   const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
+  const emitter = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
   const move = entity.getComponent<MovementComponent>('movement');
   const interact = entity.getComponent<InteractionComponent>('interaction');
   const anim = entity.getComponent<AnimationComponent>('animation');
@@ -315,6 +340,27 @@ export function serializeEntity(entity: Entity): SerializedEntity {
           enabled: light.enabled,
         }
       : undefined,
+    particleEmitter: emitter
+      ? {
+          emitterId: emitter.emitterId,
+          preset: emitter.preset,
+          enabled: emitter.enabled,
+          color: emitter.color,
+          secondaryColor: emitter.secondaryColor,
+          rate: emitter.rate,
+          life: emitter.life,
+          speed: emitter.speed,
+          spread: emitter.spread,
+          direction: emitter.direction,
+          gravity: emitter.gravity,
+          radius: emitter.radius,
+          size: emitter.size,
+          alpha: emitter.alpha,
+          offsetX: emitter.offsetX,
+          offsetY: emitter.offsetY,
+          blendMode: emitter.blendMode,
+        }
+      : undefined,
     movement: move
       ? {
           walkSpeed: move.walkSpeed,
@@ -380,6 +426,14 @@ export function hydrateEntity(
       createLightEmitter({
         ...data.lightEmitter,
         lightId: `${data.lightEmitter.lightId}_${entity.id}`,
+      })
+    );
+  }
+  if (data.particleEmitter) {
+    entity.addComponent(
+      createParticleEmitter({
+        ...data.particleEmitter,
+        emitterId: `${data.particleEmitter.emitterId}_${entity.id}`,
       })
     );
   }

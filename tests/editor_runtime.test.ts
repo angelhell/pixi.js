@@ -11,7 +11,13 @@ import { FogSystem } from '../src/effects/Fog/FogSystem';
 import { LightingSystem } from '../src/effects/Lighting/LightingSystem';
 import { ParticleSystem } from '../src/effects/Particles/ParticleSystem';
 import { EntityManager } from '../src/entities/EntityManager';
-import { LightEmitterComponent, SpriteComponent, TransformComponent } from '../src/entities/components';
+import {
+  LightEmitterComponent,
+  PARTICLE_EMITTER_PRESETS,
+  ParticleEmitterComponent,
+  SpriteComponent,
+  TransformComponent,
+} from '../src/entities/components';
 import { MovementSystem } from '../src/entities/systems/MovementSystem';
 import { PhysicsSyncSystem } from '../src/entities/systems/PhysicsSyncSystem';
 import { RenderSyncSystem } from '../src/entities/systems/RenderSyncSystem';
@@ -46,6 +52,7 @@ async function createHeadlessStudio(): Promise<{
   const renderSync = new RenderSyncSystem(entities, renderer, world);
   const lighting = new LightingSystem(renderer, world.coordinates, entities);
   const particles = new ParticleSystem(renderer, camera);
+  particles.attachSceneSource(entities, world);
   const fog = new FogSystem(renderer);
 
   const services: RuntimeServices = {
@@ -319,5 +326,52 @@ describe('PIXI FORGE Editor & Runtime Suite', () => {
     expect(restored.intensity).toBeCloseTo(origBloom.intensity, 4);
     expect(restored.threshold).toBeCloseTo(origBloom.threshold, 4);
     expect(restored.radius).toBeCloseTo(origBloom.radius, 4);
+  });
+
+  it('simulates per-entity particle emitters, persists to scene JSON, and restores on undo', async () => {
+    const { store, services } = await createHeadlessStudio();
+    services.particles.firefliesEnabled = false;
+    services.particles.dustEnabled = false;
+    services.particles.rainEnabled = false;
+    services.particles.clear();
+
+    const fxEntity = store.createEntityFromTemplate('emitter', 256, 256);
+    const em = fxEntity.getComponent<ParticleEmitterComponent>('particleEmitter')!;
+    expect(em.preset).toBe('embers');
+
+    // Step simulation multiple frames so rate accumulates and emits particles
+    const q = services.engine.getQuality();
+    for (let i = 0; i < 12; i++) {
+      services.particles.update(0.05, q);
+    }
+    expect(services.particles.getActiveEmitterCount()).toBeGreaterThanOrEqual(1);
+    expect(services.particles.getEmitterParticleCount()).toBeGreaterThan(0);
+
+    // Switch preset to smoke with undo support
+    const before = store.runtimeScene.exportSnapshot(services)!.entities.find((e) => e.id === fxEntity.id)!;
+    expect(before.particleEmitter?.preset).toBe('embers');
+
+    store.commitEntitySnapshotChange(fxEntity.id, 'Emitter Preset: smoke', before, (ent) => {
+      const targetEm = ent.getComponent<ParticleEmitterComponent>('particleEmitter')!;
+      targetEm.preset = 'smoke';
+      Object.assign(targetEm, PARTICLE_EMITTER_PRESETS.smoke);
+      targetEm.radius = 64;
+      targetEm.direction = -1.2;
+      targetEm.offsetX = 12;
+      targetEm.offsetY = -30;
+    });
+
+    const afterSnap = store.runtimeScene.exportSnapshot(services)!.entities.find((e) => e.id === fxEntity.id)!;
+    expect(afterSnap.particleEmitter?.preset).toBe('smoke');
+    expect(afterSnap.particleEmitter?.blendMode).toBe('normal');
+    expect(afterSnap.particleEmitter?.radius).toBe(64);
+    expect(afterSnap.particleEmitter?.offsetX).toBe(12);
+    expect(afterSnap.particleEmitter?.offsetY).toBe(-30);
+
+    store.history.undo();
+    const undone = fxEntity.getComponent<ParticleEmitterComponent>('particleEmitter')!;
+    expect(undone.preset).toBe('embers');
+    expect(undone.blendMode).toBe('add');
+    expect(undone.radius).toBe(PARTICLE_EMITTER_PRESETS.embers.radius);
   });
 });

@@ -496,6 +496,7 @@ export class SceneHierarchy {
     isCollapsed = false
   ): string {
     const hasLight = ent.hasComponent('lightEmitter');
+    const hasFx = ent.hasComponent('particleEmitter');
     const icon = hasLight ? ICONS.light : ICONS.entity;
     const isRenaming = this.renamingId === ent.id;
     const tr = ent.getComponent<TransformComponent>('transform');
@@ -514,11 +515,16 @@ export class SceneHierarchy {
                 }</button>`
               : `<span class="w-3 shrink-0"></span>`
           }
-          <span class="${light ? 'text-amber-400' : 'text-blue-400'} shrink-0">${icon}</span>
+          <span class="${light ? 'text-amber-400' : hasFx ? 'text-teal-400' : 'text-blue-400'} shrink-0">${icon}</span>
           ${
             isRenaming
               ? `<input class="pf-input !h-[19px]" type="text" value="${escapeAttr(ent.name)}" data-rename-input />`
               : `<span class="truncate ${!ent.visible ? 'opacity-45 line-through' : ''}">${escapeHtml(ent.name)}</span>`
+          }
+          ${
+            hasFx
+              ? `<span class="text-[9px] font-mono text-teal-400/90 shrink-0 ml-0.5" title="Has Particle Emitter">FX</span>`
+              : ''
           }
         </div>
         <div class="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100">

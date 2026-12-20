@@ -99,6 +99,104 @@ export interface LightEmitterComponent extends BaseComponent {
   enabled: boolean;
 }
 
+export type ParticleEmitterPreset = 'embers' | 'smoke' | 'aura' | 'sparks' | 'mist' | 'custom';
+
+export interface ParticleEmitterComponent extends BaseComponent {
+  readonly type: 'particleEmitter';
+  emitterId: string;
+  preset: ParticleEmitterPreset;
+  enabled: boolean;
+  color: number;
+  secondaryColor: number;
+  rate: number;
+  life: number;
+  speed: number;
+  spread: number;
+  direction: number;
+  gravity: number;
+  radius: number;
+  size: number;
+  alpha: number;
+  offsetX: number;
+  offsetY: number;
+  blendMode: 'add' | 'normal';
+}
+
+export type ParticlePresetConfig = Omit<ParticleEmitterComponent, 'type' | 'emitterId' | 'preset' | 'enabled' | 'offsetX' | 'offsetY'>;
+
+export const PARTICLE_EMITTER_PRESETS: Record<Exclude<ParticleEmitterPreset, 'custom'>, ParticlePresetConfig> = {
+  embers: {
+    color: 0xfb923c,
+    secondaryColor: 0xfef08a,
+    rate: 14,
+    life: 1.5,
+    speed: 34,
+    spread: Math.PI * 0.48,
+    direction: -Math.PI * 0.5,
+    gravity: -28,
+    radius: 14,
+    size: 0.36,
+    alpha: 0.92,
+    blendMode: 'add',
+  },
+  smoke: {
+    color: 0x64748b,
+    secondaryColor: 0x1e293b,
+    rate: 9,
+    life: 2.8,
+    speed: 24,
+    spread: Math.PI * 0.36,
+    direction: -Math.PI * 0.5,
+    gravity: -16,
+    radius: 12,
+    size: 1.05,
+    alpha: 0.34,
+    blendMode: 'normal',
+  },
+  aura: {
+    color: 0x38bdf8,
+    secondaryColor: 0xc4b5fd,
+    rate: 16,
+    life: 2.1,
+    speed: 26,
+    spread: Math.PI * 2,
+    direction: -Math.PI * 0.5,
+    gravity: -12,
+    radius: 28,
+    size: 0.44,
+    alpha: 0.72,
+    blendMode: 'add',
+  },
+  sparks: {
+    color: 0xfde047,
+    secondaryColor: 0xf97316,
+    rate: 24,
+    life: 0.65,
+    speed: 95,
+    spread: Math.PI * 0.72,
+    direction: -Math.PI * 0.5,
+    gravity: 165,
+    radius: 6,
+    size: 0.3,
+    alpha: 0.96,
+    blendMode: 'add',
+  },
+  mist: {
+    color: 0x94a3b8,
+    secondaryColor: 0x38bdf8,
+    rate: 7,
+    life: 3.4,
+    speed: 14,
+    spread: Math.PI * 1.4,
+    direction: 0,
+    gravity: -4,
+    radius: 44,
+    size: 1.35,
+    alpha: 0.22,
+    blendMode: 'normal',
+  },
+};
+
 export function createTransform(
   x = 0,
   y = 0,
@@ -192,5 +290,36 @@ export function createLightEmitter(
     flickerAmount: options.flickerAmount ?? 0.14,
     falloff: options.falloff ?? 1.0,
     enabled: options.enabled ?? true,
+  };
+}
+
+export function createParticleEmitter(
+  options: Pick<ParticleEmitterComponent, 'emitterId'> &
+    Partial<Omit<ParticleEmitterComponent, 'type' | 'emitterId'>>
+): ParticleEmitterComponent {
+  const preset = options.preset ?? 'embers';
+  const base =
+    preset !== 'custom'
+      ? PARTICLE_EMITTER_PRESETS[preset]
+      : PARTICLE_EMITTER_PRESETS.embers;
+  return {
+    type: 'particleEmitter',
+    emitterId: options.emitterId,
+    preset,
+    enabled: options.enabled ?? true,
+    color: options.color ?? base.color,
+    secondaryColor: options.secondaryColor ?? base.secondaryColor,
+    rate: options.rate ?? base.rate,
+    life: options.life ?? base.life,
+    speed: options.speed ?? base.speed,
+    spread: options.spread ?? base.spread,
+    direction: options.direction ?? base.direction,
+    gravity: options.gravity ?? base.gravity,
+    radius: options.radius ?? base.radius,
+    size: options.size ?? base.size,
+    alpha: options.alpha ?? base.alpha,
+    offsetX: options.offsetX ?? 0,
+    offsetY: options.offsetY ?? -46,
+    blendMode: options.blendMode ?? base.blendMode,
   };
 }

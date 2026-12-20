@@ -1,6 +1,7 @@
 import {
   DepthComponent,
   LightEmitterComponent,
+  ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
 } from '../entities/components';
@@ -8,7 +9,17 @@ import { Entity } from '../entities/Entity';
 import { serializeEntity, SerializedEntity } from '../world/SceneSerializer';
 import { EditorStore, EditorTool, ViewportDisplayMode } from './EditorStore';
 
-type GizmoHandle = 'none' | 'move-xy' | 'move-x' | 'move-y' | 'rotate' | 'scale' | 'light-radius';
+type GizmoHandle =
+  | 'none'
+  | 'move-xy'
+  | 'move-x'
+  | 'move-y'
+  | 'rotate'
+  | 'scale'
+  | 'light-radius'
+  | 'emitter-radius'
+  | 'emitter-dir'
+  | 'emitter-offset';
 
 export class Viewport {
   private root: HTMLElement | null = null;
@@ -143,6 +154,7 @@ export class Viewport {
       : `<div class="pf-context-menu" style="left:${x}px; top:${y}px">
            <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-muted)]">Place Here</div>
            <button class="pf-dropdown-item" data-vpctx="add-light"><span>Point Lantern Light</span></button>
+           <button class="pf-dropdown-item" data-vpctx="add-emitter"><span>Particle FX Emitter</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-shrine"><span>Interactive Shrine</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-pillar"><span>Stone Pillar</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-tree"><span>Elder Tree</span></button>
@@ -226,6 +238,9 @@ export class Viewport {
         break;
       case 'add-light':
         this.store.createEntityFromTemplate('light', worldPt.x, worldPt.y);
+        break;
+      case 'add-emitter':
+        this.store.createEntityFromTemplate('emitter', worldPt.x, worldPt.y);
         break;
       case 'add-shrine':
         this.store.createEntityFromTemplate('shrine', worldPt.x, worldPt.y);
@@ -392,7 +407,7 @@ export class Viewport {
       }
 
       const selected = this.store.getSelectedEntity();
-      if (selected && !selected.locked && this.store.getTool() !== 'select') {
+      if (selected && !selected.locked) {
         const handle = this.hitTestGizmo(selected, sx, sy);
         if (handle !== 'none') {
           this.gizmoDragging = handle;
@@ -483,6 +498,33 @@ export class Viewport {
             const snapped = this.store.isSnapEnabled() ? Math.round(rawRadius / 5) * 5 : Math.round(rawRadius);
             light.radius = Math.max(20, Math.min(600, snapped));
           }
+        } else if (this.gizmoDragging === 'emitter-radius') {
+          const em = ent.getComponent<ParticleEmitterComponent>('particleEmitter');
+          if (em) {
+            const wt = this.store.services.entities.getWorldTransform(ent);
+            const ep = world.coordinates.worldToScreen(wt.x + em.offsetX, wt.y + em.offsetY, world.camera, wt.z);
+            const rawRadius = Math.hypot(sx - ep.x, sy - ep.y) / Math.max(0.1, world.camera.zoom);
+            const snapped = this.store.isSnapEnabled() ? Math.round(rawRadius / 2) * 2 : Math.round(rawRadius);
+            em.radius = Math.max(0, Math.min(160, snapped));
+          }
+        } else if (this.gizmoDragging === 'emitter-dir') {
+          const em = ent.getComponent<ParticleEmitterComponent>('particleEmitter');
+          if (em) {
+            const wt = this.store.services.entities.getWorldTransform(ent);
+            const ep = world.coordinates.worldToScreen(wt.x + em.offsetX, wt.y + em.offsetY, world.camera, wt.z);
+            em.direction = Number(Math.atan2(sy - ep.y, sx - ep.x).toFixed(3));
+          }
+        } else if (this.gizmoDragging === 'emitter-offset') {
+          const em = ent.getComponent<ParticleEmitterComponent>('particleEmitter');
+          const initEm = this.dragInitialEntity.particleEmitter;
+          if (em && initEm) {
+            const dxScreen = (sx - this.dragStartScreen.x) / Math.max(0.1, world.camera.zoom);
+            const dyScreen = (sy - this.dragStartScreen.y) / Math.max(0.1, world.camera.zoom);
+            const nx = initEm.offsetX + dxScreen;
+            const ny = initEm.offsetY + dyScreen;
+            em.offsetX = Math.max(-160, Math.min(160, Math.round(nx)));
+            em.offsetY = Math.max(-200, Math.min(100, Math.round(ny)));
+          }
         }
         this.store.services.renderSync.sync();
         this.store.services.physicsSync.syncBodiesFromEntities();
@@ -509,6 +551,47 @@ export class Viewport {
           this.store.commitEntitySnapshotChange(ent.id, `Resize ${ent.name} Light Radius`, before, (target) => {
             const l = target.getComponent<LightEmitterComponent>('lightEmitter');
             if (l) l.radius = nextRadius;
+          });
+        }
+      } else if (
+        (this.gizmoDragging === 'emitter-radius' ||
+          this.gizmoDragging === 'emitter-dir' ||
+          this.gizmoDragging === 'emitter-offset') &&
+        this.dragInitialEntity
+      ) {
+        const ent = this.store.getSelectedEntity();
+        const em = ent?.getComponent<ParticleEmitterComponent>('particleEmitter');
+        const initEm = this.dragInitialEntity.particleEmitter;
+        if (
+          ent &&
+          em &&
+          initEm &&
+          (em.radius !== initEm.radius ||
+            em.direction !== initEm.direction ||
+            em.offsetX !== initEm.offsetX ||
+            em.offsetY !== initEm.offsetY)
+        ) {
+          const finalEm = {
+            radius: em.radius,
+            direction: em.direction,
+            offsetX: em.offsetX,
+            offsetY: em.offsetY,
+          };
+          const before = this.dragInitialEntity;
+          const label =
+            this.gizmoDragging === 'emitter-radius'
+              ? `Resize ${ent.name} Emitter Radius`
+              : this.gizmoDragging === 'emitter-dir'
+              ? `Aim ${ent.name} Emitter Direction`
+              : `Move ${ent.name} Emitter Offset`;
+          this.store.commitEntitySnapshotChange(ent.id, label, before, (target) => {
+            const pe = target.getComponent<ParticleEmitterComponent>('particleEmitter');
+            if (pe) {
+              pe.radius = finalEm.radius;
+              pe.direction = finalEm.direction;
+              pe.offsetX = finalEm.offsetX;
+              pe.offsetY = finalEm.offsetY;
+            }
           });
         }
       } else if (this.gizmoDragging !== 'none' && this.dragInitialEntity) {
@@ -625,6 +708,24 @@ export class Viewport {
     const wt = this.store.services.entities.getWorldTransform(entity);
     const world = this.store.services.world;
     const p = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
+
+    const em = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
+    if (em && em.enabled) {
+      const ep = world.coordinates.worldToScreen(wt.x + em.offsetX, wt.y + em.offsetY, world.camera, wt.z);
+      const er = Math.max(12, em.radius * world.camera.zoom);
+      const arrowLen = Math.max(38, 28 + em.speed * 0.35) * Math.min(1.35, Math.max(0.75, world.camera.zoom));
+      const tipX = ep.x + Math.cos(em.direction) * arrowLen;
+      const tipY = ep.y + Math.sin(em.direction) * arrowLen;
+      if (Math.hypot(sx - tipX, sy - tipY) <= 10) {
+        return 'emitter-dir';
+      }
+      if (Math.hypot(sx - (ep.x + er), sy - ep.y) <= 10) {
+        return 'emitter-radius';
+      }
+      if (Math.hypot(sx - ep.x, sy - ep.y) <= 9) {
+        return 'emitter-offset';
+      }
+    }
 
     const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
     if (light && light.enabled) {
@@ -930,6 +1031,129 @@ export class Viewport {
           ctx.fillRect(hx + 8, hy - 10, 74, 16);
           ctx.fillStyle = '#fde68a';
           ctx.fillText(`R:${Math.round(light.radius)}px`, hx + 12, hy + 2);
+        }
+      }
+    }
+
+    const emitter = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
+    if (emitter && emitter.enabled) {
+      const ep = world.coordinates.worldToScreen(wt.x + emitter.offsetX, wt.y + emitter.offsetY, world.camera, wt.z);
+      const er = Math.max(12, emitter.radius * world.camera.zoom);
+      const ery = er * 0.65;
+      const hex = `#${(emitter.color >>> 0).toString(16).padStart(6, '0').slice(-6)}`;
+      const arrowLen = Math.max(38, 28 + emitter.speed * 0.35) * Math.min(1.35, Math.max(0.75, world.camera.zoom));
+
+      // Spread cone rays
+      const halfSpread = Math.min(Math.PI, emitter.spread * 0.5);
+      if (halfSpread > 0.04) {
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.36)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        if (emitter.spread < Math.PI * 1.95) {
+          const a1 = emitter.direction - halfSpread;
+          const a2 = emitter.direction + halfSpread;
+          ctx.beginPath();
+          ctx.moveTo(ep.x, ep.y);
+          ctx.lineTo(ep.x + Math.cos(a1) * arrowLen, ep.y + Math.sin(a1) * arrowLen);
+          ctx.moveTo(ep.x, ep.y);
+          ctx.lineTo(ep.x + Math.cos(a2) * arrowLen, ep.y + Math.sin(a2) * arrowLen);
+          ctx.stroke();
+
+          // Cone arc
+          ctx.beginPath();
+          ctx.arc(ep.x, ep.y, arrowLen * 0.85, a1, a2);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(ep.x, ep.y, arrowLen * 0.82, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
+      // Spawn area ellipse (matches 2.5D vertical compression in ParticleSystem)
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.72)';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.ellipse(ep.x, ep.y, er, ery, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Direction vector line
+      const tipX = ep.x + Math.cos(emitter.direction) * arrowLen;
+      const tipY = ep.y + Math.sin(emitter.direction) * arrowLen;
+      ctx.strokeStyle =
+        this.hoveredHandle === 'emitter-dir' || this.gizmoDragging === 'emitter-dir' ? '#99f6e4' : '#2dd4bf';
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.moveTo(ep.x, ep.y);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+
+      // Offset guide tether back to entity pivot when offset != 0
+      if (Math.abs(emitter.offsetX) > 2 || Math.abs(emitter.offsetY) > 2) {
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.3)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(ep.x, ep.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      if (!entity.locked) {
+        // Center draggable offset handle (diamond)
+        ctx.save();
+        ctx.translate(ep.x, ep.y);
+        ctx.rotate(Math.PI * 0.25);
+        ctx.fillStyle =
+          this.hoveredHandle === 'emitter-offset' || this.gizmoDragging === 'emitter-offset' ? '#99f6e4' : hex;
+        ctx.fillRect(-4, -4, 8, 8);
+        ctx.strokeStyle = '#0d0f13';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-4, -4, 8, 8);
+        ctx.restore();
+
+        // Radius handle
+        const rhx = ep.x + er;
+        const rhy = ep.y;
+        ctx.fillStyle =
+          this.hoveredHandle === 'emitter-radius' || this.gizmoDragging === 'emitter-radius' ? '#99f6e4' : '#14b8a6';
+        ctx.fillRect(rhx - 4, rhy - 4, 8, 8);
+        ctx.strokeStyle = '#0d0f13';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(rhx - 4, rhy - 4, 8, 8);
+
+        // Direction aim tip handle
+        ctx.fillStyle =
+          this.hoveredHandle === 'emitter-dir' || this.gizmoDragging === 'emitter-dir' ? '#fef08a' : '#2dd4bf';
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0d0f13';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Live tooltips during hover/drag
+        ctx.font = '10px JetBrains Mono, monospace';
+        if (this.hoveredHandle === 'emitter-radius' || this.gizmoDragging === 'emitter-radius') {
+          ctx.fillStyle = 'rgba(13, 15, 19, 0.88)';
+          ctx.fillRect(rhx + 8, rhy - 10, 82, 16);
+          ctx.fillStyle = '#99f6e4';
+          ctx.fillText(`FX R:${Math.round(emitter.radius)}px`, rhx + 12, rhy + 2);
+        } else if (this.hoveredHandle === 'emitter-dir' || this.gizmoDragging === 'emitter-dir') {
+          const deg = Math.round((emitter.direction * 180) / Math.PI);
+          ctx.fillStyle = 'rgba(13, 15, 19, 0.88)';
+          ctx.fillRect(tipX + 8, tipY - 10, 68, 16);
+          ctx.fillStyle = '#99f6e4';
+          ctx.fillText(`DIR:${deg}\u00b0`, tipX + 12, tipY + 2);
+        } else if (this.hoveredHandle === 'emitter-offset' || this.gizmoDragging === 'emitter-offset') {
+          ctx.fillStyle = 'rgba(13, 15, 19, 0.88)';
+          ctx.fillRect(ep.x + 10, ep.y - 22, 92, 16);
+          ctx.fillStyle = '#99f6e4';
+          ctx.fillText(`OFS:${Math.round(emitter.offsetX)},${Math.round(emitter.offsetY)}`, ep.x + 14, ep.y - 10);
         }
       }
     }

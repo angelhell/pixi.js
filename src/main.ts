@@ -78,6 +78,7 @@ async function bootstrap(): Promise<void> {
 
   const lighting = new LightingSystem(renderer, world.coordinates, entities);
   const particles = new ParticleSystem(renderer, camera);
+  particles.attachSceneSource(entities, world);
   const fog = new FogSystem(renderer);
 
   const runtimeScene = new RuntimeScene();

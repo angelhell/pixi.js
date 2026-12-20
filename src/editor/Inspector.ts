@@ -6,9 +6,13 @@ import {
   createCollider,
   createDepth,
   createLightEmitter,
+  createParticleEmitter,
   createSprite,
   DepthComponent,
   LightEmitterComponent,
+  PARTICLE_EMITTER_PRESETS,
+  ParticleEmitterComponent,
+  ParticleEmitterPreset,
   SpriteComponent,
   TransformComponent,
 } from '../entities/components';
@@ -66,6 +70,7 @@ export class Inspector {
     const depth = entity.getComponent<DepthComponent>('depth');
     const col = entity.getComponent<ColliderComponent>('collider');
     const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
+    const emitter = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
     const anim = entity.getComponent<AnimationComponent>('animation');
 
     const textureKeys = this.store.services.renderer.textures.listIds();
@@ -295,6 +300,112 @@ export class Inspector {
                   </div>
                 </div>`
               : `<div class="text-[11px] text-[var(--pf-text-muted)]">No point light attached.</div>`
+          }
+        </div>
+
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Particle Emitter</span>
+            ${
+              !emitter
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="emitter">Add Emitter</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="particleEmitter">Remove</button>`
+            }
+          </div>
+          ${
+            emitter
+              ? `<div class="pf-field-row">
+                  <span class="pf-field-label">Preset</span>
+                  <select class="pf-select" data-ins="ppreset">
+                    <option value="embers" ${emitter.preset === 'embers' ? 'selected' : ''}>Embers (Rising Glow)</option>
+                    <option value="smoke" ${emitter.preset === 'smoke' ? 'selected' : ''}>Smoke (Soft Plume)</option>
+                    <option value="aura" ${emitter.preset === 'aura' ? 'selected' : ''}>Aura (Shrine Halo)</option>
+                    <option value="sparks" ${emitter.preset === 'sparks' ? 'selected' : ''}>Sparks (Burst Arc)</option>
+                    <option value="mist" ${emitter.preset === 'mist' ? 'selected' : ''}>Mist (Drifting Fog)</option>
+                    <option value="custom" ${emitter.preset === 'custom' ? 'selected' : ''}>Custom</option>
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Colors / On</span>
+                  <div class="flex items-center gap-1.5">
+                    <input type="color" class="h-6 w-8 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer" title="Start Color" value="${numToHex(emitter.color)}" data-ins="pcol" />
+                    <input type="color" class="h-6 w-8 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer" title="End Color" value="${numToHex(emitter.secondaryColor)}" data-ins="pcol2" />
+                    <label class="flex items-center gap-1 text-[11px] ml-1 cursor-pointer">
+                      <input type="checkbox" ${emitter.enabled ? 'checked' : ''} data-ins="pon" /> On
+                    </label>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Blend Mode</span>
+                  <select class="pf-select" data-ins="pblend">
+                    <option value="add" ${emitter.blendMode === 'add' ? 'selected' : ''}>Additive (Bloom Glow)</option>
+                    <option value="normal" ${emitter.blendMode === 'normal' ? 'selected' : ''}>Normal (Soft Puff)</option>
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Rate</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-teal-400 cursor-pointer" type="range" step="1" min="1" max="60" value="${Math.round(emitter.rate)}" data-ins="prate" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="prate">${Math.round(emitter.rate)}/s</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Radius</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-teal-400 cursor-pointer" type="range" step="2" min="0" max="160" value="${Math.round(emitter.radius)}" data-ins="prad" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="prad">${Math.round(emitter.radius)}px</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Lifetime</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-teal-400 cursor-pointer" type="range" step="0.1" min="0.2" max="5.0" value="${emitter.life.toFixed(1)}" data-ins="plife" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="plife">${emitter.life.toFixed(1)}s</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Speed</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-teal-400 cursor-pointer" type="range" step="2" min="0" max="180" value="${Math.round(emitter.speed)}" data-ins="pspd" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="pspd">${Math.round(emitter.speed)}</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Direction</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-teal-400 cursor-pointer" type="range" step="5" min="-180" max="180" value="${Math.round((emitter.direction * 180) / Math.PI)}" data-ins="pdir" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="pdir">${Math.round((emitter.direction * 180) / Math.PI)}&deg;</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Spread</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-teal-400 cursor-pointer" type="range" step="5" min="0" max="360" value="${Math.round((emitter.spread * 180) / Math.PI)}" data-ins="pspread" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="pspread">${Math.round((emitter.spread * 180) / Math.PI)}&deg;</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Gravity</span>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input class="flex-1 min-w-0 accent-teal-400 cursor-pointer" type="range" step="5" min="-180" max="220" value="${Math.round(emitter.gravity)}" data-ins="pgrav" />
+                    <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="pgrav">${Math.round(emitter.gravity)}</span>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Size / Alpha</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="0.05" min="0.12" max="2.5" value="${emitter.size.toFixed(2)}" data-ins="psize" title="Particle Scale" />
+                    <input class="pf-input" type="number" step="0.05" min="0.05" max="1" value="${emitter.alpha.toFixed(2)}" data-ins="palpha" title="Peak Opacity" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Offset (X/Y)</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="2" min="-160" max="160" value="${Math.round(emitter.offsetX)}" data-ins="poffx" title="Emitter X Offset" />
+                    <input class="pf-input" type="number" step="2" min="-200" max="100" value="${Math.round(emitter.offsetY)}" data-ins="poffy" title="Emitter Y Offset" />
+                  </div>
+                </div>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No particle emitter attached.</div>`
           }
         </div>
 
@@ -907,6 +1018,172 @@ export class Inspector {
     bindVal('[data-ins="lfspd"]', 'change', (el) => commit(`Light Flicker Speed`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.flickerSpeed = Number(el.value); }));
     bindVal('[data-ins="lfamt"]', 'change', (el) => commit(`Light Flicker Amount`, (e) => { const l = e.getComponent<LightEmitterComponent>('lightEmitter'); if (l) l.flickerAmount = Number(el.value); }));
 
+    const bindEntityEmitterRealtime = (
+      selector: string,
+      label: string,
+      applyEmitter: (em: ParticleEmitterComponent, el: HTMLInputElement) => void,
+      readoutSelector?: string,
+      formatReadout?: (el: HTMLInputElement) => string
+    ): void => {
+      const el = this.root?.querySelector<HTMLInputElement>(selector);
+      if (!el) return;
+      const readout = readoutSelector ? this.root?.querySelector<HTMLElement>(readoutSelector) : null;
+      let startSnap: ReturnType<typeof serializeEntity> | null = null;
+      const begin = (): void => {
+        if (!startSnap) startSnap = serializeEntity(entity);
+      };
+      el.addEventListener('pointerdown', begin);
+      el.addEventListener('focus', begin);
+      el.addEventListener('input', () => {
+        begin();
+        if (readout && formatReadout) readout.textContent = formatReadout(el);
+        const em = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
+        if (em) applyEmitter(em, el);
+      });
+      el.addEventListener('change', () => {
+        if (readout && formatReadout) readout.textContent = formatReadout(el);
+        const before = startSnap ?? serializeEntity(entity);
+        startSnap = null;
+        this.store.commitEntitySnapshotChange(entity.id, label, before, (e) => {
+          const em = e.getComponent<ParticleEmitterComponent>('particleEmitter');
+          if (em) applyEmitter(em, el);
+        });
+      });
+    };
+
+    bindVal('[data-ins="ppreset"]', 'change', (el) => {
+      const preset = el.value as ParticleEmitterPreset;
+      commit(`Emitter Preset: ${preset}`, (e) => {
+        const em = e.getComponent<ParticleEmitterComponent>('particleEmitter');
+        if (!em) return;
+        em.preset = preset;
+        if (preset !== 'custom') {
+          Object.assign(em, PARTICLE_EMITTER_PRESETS[preset]);
+        }
+      });
+    });
+    bindVal('[data-ins="pon"]', 'change', (el) =>
+      commit('Toggle Particle Emitter', (e) => {
+        const em = e.getComponent<ParticleEmitterComponent>('particleEmitter');
+        if (em) em.enabled = (el as HTMLInputElement).checked;
+      })
+    );
+    bindVal('[data-ins="pblend"]', 'change', (el) =>
+      commit('Emitter Blend Mode', (e) => {
+        const em = e.getComponent<ParticleEmitterComponent>('particleEmitter');
+        if (em) {
+          em.blendMode = el.value as 'add' | 'normal';
+          em.preset = 'custom';
+        }
+      })
+    );
+    bindEntityEmitterRealtime('[data-ins="pcol"]', 'Emitter Start Color', (em, el) => {
+      em.color = hexToNum(el.value);
+      em.preset = 'custom';
+    });
+    bindEntityEmitterRealtime('[data-ins="pcol2"]', 'Emitter End Color', (em, el) => {
+      em.secondaryColor = hexToNum(el.value);
+      em.preset = 'custom';
+    });
+    bindEntityEmitterRealtime(
+      '[data-ins="prate"]',
+      'Emitter Rate',
+      (em, el) => {
+        em.rate = Number(el.value);
+        em.preset = 'custom';
+      },
+      '[data-ins-val="prate"]',
+      (el) => `${Math.round(Number(el.value))}/s`
+    );
+    bindEntityEmitterRealtime(
+      '[data-ins="prad"]',
+      'Emitter Radius',
+      (em, el) => {
+        em.radius = Number(el.value);
+      },
+      '[data-ins-val="prad"]',
+      (el) => `${Math.round(Number(el.value))}px`
+    );
+    bindEntityEmitterRealtime(
+      '[data-ins="plife"]',
+      'Emitter Lifetime',
+      (em, el) => {
+        em.life = Number(el.value);
+        em.preset = 'custom';
+      },
+      '[data-ins-val="plife"]',
+      (el) => `${Number(el.value).toFixed(1)}s`
+    );
+    bindEntityEmitterRealtime(
+      '[data-ins="pspd"]',
+      'Emitter Speed',
+      (em, el) => {
+        em.speed = Number(el.value);
+        em.preset = 'custom';
+      },
+      '[data-ins-val="pspd"]',
+      (el) => `${Math.round(Number(el.value))}`
+    );
+    bindEntityEmitterRealtime(
+      '[data-ins="pdir"]',
+      'Emitter Direction',
+      (em, el) => {
+        em.direction = (Number(el.value) * Math.PI) / 180;
+      },
+      '[data-ins-val="pdir"]',
+      (el) => `${Math.round(Number(el.value))}\u00b0`
+    );
+    bindEntityEmitterRealtime(
+      '[data-ins="pspread"]',
+      'Emitter Spread',
+      (em, el) => {
+        em.spread = (Number(el.value) * Math.PI) / 180;
+        em.preset = 'custom';
+      },
+      '[data-ins-val="pspread"]',
+      (el) => `${Math.round(Number(el.value))}\u00b0`
+    );
+    bindEntityEmitterRealtime(
+      '[data-ins="pgrav"]',
+      'Emitter Gravity',
+      (em, el) => {
+        em.gravity = Number(el.value);
+        em.preset = 'custom';
+      },
+      '[data-ins-val="pgrav"]',
+      (el) => `${Math.round(Number(el.value))}`
+    );
+    bindVal('[data-ins="psize"]', 'change', (el) =>
+      commit('Emitter Particle Size', (e) => {
+        const em = e.getComponent<ParticleEmitterComponent>('particleEmitter');
+        if (em) {
+          em.size = Math.max(0.12, Math.min(2.5, Number(el.value)));
+          em.preset = 'custom';
+        }
+      })
+    );
+    bindVal('[data-ins="palpha"]', 'change', (el) =>
+      commit('Emitter Opacity', (e) => {
+        const em = e.getComponent<ParticleEmitterComponent>('particleEmitter');
+        if (em) {
+          em.alpha = Math.max(0.05, Math.min(1, Number(el.value)));
+          em.preset = 'custom';
+        }
+      })
+    );
+    bindVal('[data-ins="poffx"]', 'change', (el) =>
+      commit('Emitter X Offset', (e) => {
+        const em = e.getComponent<ParticleEmitterComponent>('particleEmitter');
+        if (em) em.offsetX = Number(el.value);
+      })
+    );
+    bindVal('[data-ins="poffy"]', 'change', (el) =>
+      commit('Emitter Y Offset', (e) => {
+        const em = e.getComponent<ParticleEmitterComponent>('particleEmitter');
+        if (em) em.offsetY = Number(el.value);
+      })
+    );
+
     bindVal('[data-ins="cshape"]', 'change', (el) => commit(`Collider Shape`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.shape = el.value as 'rect' | 'circle'; }));
     bindVal('[data-ins="clayer"]', 'change', (el) => commit(`Collider Layer`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.layer = el.value as CollisionLayerName; }));
     bindVal('[data-ins="crad"]', 'change', (el) => commit(`Collider Radius`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.radius = Number(el.value); }));
@@ -956,6 +1233,17 @@ export class Inspector {
       });
     });
 
+    this.root.querySelector('[data-ins-add="emitter"]')?.addEventListener('click', () => {
+      commit(`Add Particle Emitter`, (e) => {
+        e.addComponent(
+          createParticleEmitter({
+            emitterId: `ent_fx_${e.id}`,
+            preset: 'embers',
+          })
+        );
+      });
+    });
+
     this.root.querySelector('[data-ins-add="collider"]')?.addEventListener('click', () => {
       commit(`Add Collider`, (e) => {
         e.addComponent(
@@ -977,7 +1265,12 @@ export class Inspector {
 
     this.root.querySelectorAll('[data-ins-rem]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const comp = btn.getAttribute('data-ins-rem') as 'sprite' | 'depth' | 'lightEmitter' | 'collider';
+        const comp = btn.getAttribute('data-ins-rem') as
+          | 'sprite'
+          | 'depth'
+          | 'lightEmitter'
+          | 'particleEmitter'
+          | 'collider';
         commit(`Remove ${comp}`, (e) => e.removeComponent(comp));
       });
     });
