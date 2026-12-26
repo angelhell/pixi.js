@@ -1,4 +1,4 @@
-export type QuestObjectiveType = 'door_open' | 'portal_use' | 'shrine_awaken' | 'item_collect' | 'trigger_fire';
+export type QuestObjectiveType = 'door_open' | 'portal_use' | 'shrine_awaken' | 'item_collect' | 'trigger_fire' | 'npc_talk' | 'enemy_defeat';
 export type QuestStatus = 'active' | 'completed';
 
 export interface QuestObjective {
@@ -227,5 +227,7 @@ function formatEventMessage(event: QuestEventPayload): string {
   }
   if (event.type === 'shrine_awaken') return `Awakened shrine: ${event.targetName}`;
   if (event.type === 'item_collect') return `Collected item: ${event.detail || event.targetName}`;
+  if (event.type === 'npc_talk') return `Spoke with ${event.detail || event.targetName}`;
+  if (event.type === 'enemy_defeat') return `Defeated ${event.detail || event.targetName}`;
   return `Triggered: ${event.targetName}`;
 }

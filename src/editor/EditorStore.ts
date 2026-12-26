@@ -3,11 +3,14 @@ import { ColorGradePreset } from '../rendering/Filters/ColorGradingFilter';
 import { RenderLayerId } from '../rendering/RenderLayers';
 import {
   AnimationComponent,
+  buildDialogueTreeFromLines,
+  cloneDialogueTree,
   createCollider,
   createDepth,
   createDoor,
   createItemPickup,
   createLightEmitter,
+  createNpcAgent,
   createParticleEmitter,
   createSprite,
   createTransform,
@@ -15,6 +18,7 @@ import {
   DoorComponent,
   ItemPickupComponent,
   LightEmitterComponent,
+  NpcAgentComponent,
   ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
@@ -54,6 +58,8 @@ export type EntityTemplateKind =
   | 'portal'
   | 'door'
   | 'item'
+  | 'npc'
+  | 'enemy'
   | 'empty';
 
 export interface MissingAssetRef {
@@ -944,6 +950,90 @@ export class EditorStore {
               autoPickup: true,
             }),
           };
+        case 'npc':
+          return {
+            id: 0,
+            name: `NpcGuide_${uid}`,
+            tag: 'npc',
+            folder: 'Actors',
+            parentId: null,
+            active: true,
+            visible: true,
+            locked: false,
+            transform: createTransform(x, y, 0, 1.08, 1.08, 0),
+            depth: createDepth({ offset: 2, perspectiveScale: true, castShadow: true, shadowRadiusX: 16, shadowRadiusY: 6 }),
+            sprite: createSprite(textureKeyOverride ?? 'hero:idle_0', {
+              anchorX: 0.5,
+              anchorY: 0.88,
+              tint: 0x7dd3fc,
+            }),
+            collider: createCollider({
+              bodyId: `npc_${uid}`,
+              shape: 'circle',
+              width: 24,
+              height: 24,
+              radius: 13,
+              offsetX: 0,
+              offsetY: -4,
+              isStatic: true,
+              isSensor: false,
+              layer: 'PROP',
+            }),
+            npcAgent: createNpcAgent({
+              agentId: `npc_${uid}`,
+              displayName: `Guide_${uid}`,
+              role: 'quest_giver',
+              behavior: 'patrol',
+              waypoints: [
+                { x: x - 64, y, waitTime: 1.4 },
+                { x: x + 64, y, waitTime: 1.4 },
+              ],
+              dialogueLines: [
+                { id: 'l1', speaker: `Guide_${uid}`, text: 'Welcome to the sanctuary. Drag my waypoint nodes to reshape my route.' },
+                { id: 'l2', speaker: `Guide_${uid}`, text: 'Check your Quest Log [Q] to track objectives across doors and portals.' },
+              ],
+            }),
+          };
+        case 'enemy':
+          return {
+            id: 0,
+            name: `Warden_${uid}`,
+            tag: 'enemy',
+            folder: 'Actors',
+            parentId: null,
+            active: true,
+            visible: true,
+            locked: false,
+            transform: createTransform(x, y, 0, 1.12, 1.12, 0),
+            depth: createDepth({ offset: 2, perspectiveScale: true, castShadow: true, shadowRadiusX: 18, shadowRadiusY: 7 }),
+            sprite: createSprite(textureKeyOverride ?? 'hero:idle_0', {
+              anchorX: 0.5,
+              anchorY: 0.88,
+              tint: 0xf43f5e,
+            }),
+            lightEmitter: createLightEmitter({
+              lightId: `enemy_glow_${uid}`,
+              color: 0xf43f5e,
+              radius: 120,
+              intensity: 0.42,
+              offsetY: -34,
+            }),
+            npcAgent: createNpcAgent({
+              agentId: `enemy_${uid}`,
+              displayName: `Warden_${uid}`,
+              role: 'enemy',
+              behavior: 'patrol',
+              moveSpeed: 120,
+              aggroRadius: 190,
+              attackRadius: 42,
+              routeMode: 'loop',
+              waypoints: [
+                { x: x - 96, y, waitTime: 0.6 },
+                { x: x + 96, y, waitTime: 0.6 },
+                { x, y: y + 64, waitTime: 0.6 },
+              ],
+            }),
+          };
         case 'shrine':
           return {
             id: 0,
@@ -1322,6 +1412,52 @@ export class EditorStore {
       entity.addComponent(createItemPickup(data.itemPickup));
     } else if (pickup && !data.itemPickup) {
       entity.removeComponent('itemPickup');
+    }
+
+    const npc = entity.getComponent<NpcAgentComponent>('npcAgent');
+    if (npc && data.npcAgent) {
+      const keepAgentId = npc.agentId;
+      npc.displayName = data.npcAgent.displayName;
+      npc.role = data.npcAgent.role;
+      npc.behavior = data.npcAgent.behavior;
+      npc.enabled = data.npcAgent.enabled;
+      npc.moveSpeed = data.npcAgent.moveSpeed;
+      npc.aggroRadius = data.npcAgent.aggroRadius;
+      npc.attackRadius = data.npcAgent.attackRadius;
+      npc.interactRadius = data.npcAgent.interactRadius;
+      npc.routeMode = data.npcAgent.routeMode;
+      npc.waypoints = data.npcAgent.waypoints.map((w) => ({ x: w.x, y: w.y, waitTime: w.waitTime }));
+      npc.treeRootType = data.npcAgent.treeRootType ?? 'selector';
+      if (data.npcAgent.behaviorTree) {
+        npc.behaviorTree = data.npcAgent.behaviorTree.map((n) => ({
+          id: n.id,
+          label: n.label,
+          enabled: n.enabled,
+          condition: n.condition,
+          action: n.action,
+        }));
+      }
+      npc.dialoguePrompt = data.npcAgent.dialoguePrompt;
+      npc.dialogueLines = data.npcAgent.dialogueLines.map((d) => ({ id: d.id, speaker: d.speaker, text: d.text }));
+      npc.dialogueTree = data.npcAgent.dialogueTree
+        ? cloneDialogueTree(data.npcAgent.dialogueTree)
+        : buildDialogueTreeFromLines(npc.dialogueLines, npc.displayName);
+      npc.onInteractAction = data.npcAgent.onInteractAction;
+      npc.interactTargetEntityId = data.npcAgent.interactTargetEntityId ?? null;
+      npc.interactItemId = data.npcAgent.interactItemId ?? '';
+      npc.interactItemName = data.npcAgent.interactItemName ?? 'Sanctum Token';
+      npc.interactOnce = data.npcAgent.interactOnce ?? false;
+      npc.accentColor = data.npcAgent.accentColor;
+      npc.agentId = keepAgentId;
+    } else if (!npc && data.npcAgent) {
+      entity.addComponent(
+        createNpcAgent({
+          ...data.npcAgent,
+          agentId: `${data.npcAgent.agentId}_${entity.id}`,
+        })
+      );
+    } else if (npc && !data.npcAgent) {
+      entity.removeComponent('npcAgent');
     }
   }
 

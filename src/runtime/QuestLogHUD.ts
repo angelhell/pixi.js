@@ -276,6 +276,7 @@ function objectiveTypeLabel(type: QuestObjectiveType): string {
   if (type === 'portal_use') return 'Portal';
   if (type === 'shrine_awaken') return 'Shrine';
   if (type === 'item_collect') return 'Item';
+  if (type === 'enemy_defeat') return 'Combat';
   return 'Trigger';
 }
 
@@ -291,6 +292,9 @@ function objectiveSvg(type: QuestObjectiveType): string {
   }
   if (type === 'item_collect') {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.8 12.2 9.2-9.2"/><path d="m17 6 3 3"/></svg>`;
+  }
+  if (type === 'enemy_defeat') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/></svg>`;
   }
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`;
 }

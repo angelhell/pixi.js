@@ -12,6 +12,8 @@ export type InputAction =
   | 'run'
   | 'interact'
   | 'dash'
+  | 'attack'
+  | 'usePotion'
   | 'toggleDebug'
   | 'pause'
   | 'zoomIn'
@@ -26,6 +28,8 @@ export const DEFAULT_INPUT_BINDINGS: Record<InputAction, string[]> = {
   run: ['ShiftLeft', 'ShiftRight'],
   interact: ['KeyE', 'Space'],
   dash: ['KeyQ', 'KeyF'],
+  attack: ['KeyJ', 'KeyK', 'KeyZ'],
+  usePotion: ['KeyH'],
   toggleDebug: ['Backquote', 'F3'],
   pause: ['Escape'],
   zoomIn: ['Equal', 'NumpadAdd'],

@@ -27,6 +27,7 @@ import { EntityManager } from './entities/EntityManager';
 import { AnimationSystem } from './entities/systems/AnimationSystem';
 import { InteractionSystem } from './entities/systems/InteractionSystem';
 import { MovementSystem } from './entities/systems/MovementSystem';
+import { NpcBehaviorSystem } from './entities/systems/NpcBehaviorSystem';
 import { PhysicsSyncSystem } from './entities/systems/PhysicsSyncSystem';
 import { RenderSyncSystem } from './entities/systems/RenderSyncSystem';
 import { TriggerSystem } from './entities/systems/TriggerSystem';
@@ -34,6 +35,7 @@ import { InputManager } from './input/InputManager';
 import { MatterPhysicsAdapter } from './physics/PhysicsAdapter';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { PixiRenderer } from './rendering/Renderer';
+import { CombatSystem } from './runtime/CombatSystem';
 import { InventorySystem } from './runtime/InventorySystem';
 import { PlayController } from './runtime/PlayController';
 import { QuestSystem } from './runtime/QuestSystem';
@@ -139,7 +141,58 @@ async function bootstrap(): Promise<void> {
       });
     }
   );
-  inventorySystem.subscribe((state) => runtimeOverlay?.updateInventory(state));
+  let combatSystem: CombatSystem;
+
+  inventorySystem.subscribe((state) => {
+    runtimeOverlay?.updateInventory(state);
+    if (combatSystem) {
+      runtimeOverlay?.updateCombat(combatSystem.getSnapshot(), world);
+    }
+  });
+
+  const npcBehaviorSystem = new NpcBehaviorSystem(
+    entities,
+    input,
+    world.coordinates,
+    audio,
+    particles,
+    (msg) => runtimeOverlay?.showToast(msg),
+    engine.getQuality().maxParticles,
+    (req) => runtimeOverlay?.openDialogue(req),
+    () => {
+      cameraController.effects.addShake(0.38);
+    },
+    (ev) => questSystem.recordEvent(ev),
+    () => runtimeOverlay?.isDialogueOpen() ?? false,
+    (itemId, itemName) => {
+      inventorySystem.addItem({
+        id: itemId,
+        name: itemName,
+        category: 'relic',
+        iconKey: 'item_relic_charm',
+        quantity: 1,
+        description: `Granted by ${itemName} encounter.`,
+        color: 0x38bdf8,
+      });
+      return true;
+    }
+  );
+
+  combatSystem = new CombatSystem(
+    entities,
+    input,
+    world.coordinates,
+    inventorySystem,
+    audio,
+    particles,
+    (msg) => runtimeOverlay?.showToast(msg),
+    engine.getQuality().maxParticles,
+    (intensity) => cameraController.effects.addShake(intensity),
+    (ev) => questSystem.recordEvent(ev),
+    () => runtimeOverlay?.isDialogueOpen() ?? false,
+    physics,
+    () => physicsSync.syncBodiesFromEntities()
+  );
 
   const services: RuntimeServices = {
     engine,
@@ -157,6 +210,7 @@ async function bootstrap(): Promise<void> {
     renderSync,
     inventory: inventorySystem,
     quests: questSystem,
+    combatSystem,
     onObjectiveProgress: (activated, total, msg) => {
       runtimeOverlay?.setObjective(activated, total);
       if (msg) runtimeOverlay?.showToast(msg);
@@ -164,6 +218,11 @@ async function bootstrap(): Promise<void> {
   };
 
   const playController = new PlayController(runtimeScene, runtimeInput, services);
+  combatSystem.subscribe((snap) => {
+    if (playController.getMode() === 'play') {
+      runtimeOverlay?.updateCombat(snap, world);
+    }
+  });
   const defaultProject = buildDefaultForgeProject();
   const store = new EditorStore(defaultProject, services, runtimeScene, playController);
   store.console.installGlobalCapture();
@@ -230,6 +289,21 @@ async function bootstrap(): Promise<void> {
     onSelectActiveQuest: (questId) => {
       questSystem.setActiveQuest(questId);
     },
+    onAttack: () => {
+      if (playController.getMode() === 'play' && playController.getPlayStatus() === 'playing') {
+        combatSystem.triggerPlayerAttack();
+      }
+    },
+    onUsePotion: (itemId) => {
+      if (playController.getMode() === 'play' && playController.getPlayStatus() === 'playing') {
+        combatSystem.useBestPotion(itemId);
+      }
+    },
+    onRespawn: () => {
+      if (playController.getMode() === 'play') {
+        combatSystem.respawnPlayer();
+      }
+    },
   });
   runtimeOverlay.mount(mounts.viewportPaneEl);
   runtimeOverlay.setMuted(restoredSettings.audio.muted);
@@ -237,10 +311,25 @@ async function bootstrap(): Promise<void> {
   runtimeOverlay.updateQuests(questSystem.getState());
   audio.setMuted(restoredSettings.audio.muted);
 
+  pixiCanvasHost.addEventListener('pointerdown', (ev) => {
+    if (playController.getMode() !== 'play' || playController.getPlayStatus() !== 'playing') return;
+    if (ev.button !== 0 || runtimeOverlay?.isDialogueOpen()) return;
+    const rect = pixiCanvasHost.getBoundingClientRect();
+    const worldPt = world.coordinates.screenToWorld(
+      ev.clientX - rect.left,
+      ev.clientY - rect.top,
+      world.camera
+    );
+    combatSystem.triggerPlayerAttack(worldPt.x, worldPt.y);
+  });
+
   playController.subscribe((st) => {
     triggerSystem.reset();
     inventorySystem.reset();
     questSystem.reset();
+    npcBehaviorSystem.reset();
+    combatSystem.reset();
+    runtimeOverlay?.closeDialogue();
     runtimeOverlay?.setVisible(st.mode === 'play', runtimeScene.getActiveSceneData());
     runtimeOverlay?.setPaused(st.playStatus === 'paused');
     runtimeOverlay?.updateInventory(inventorySystem.getState());
@@ -248,6 +337,7 @@ async function bootstrap(): Promise<void> {
     if (st.mode === 'play') {
       const c = runtimeScene.getActivatedCount();
       runtimeOverlay?.setObjective(c.activated, c.total);
+      runtimeOverlay?.updateCombat(combatSystem.getSnapshot(), world);
     } else {
       runtimeOverlay?.setPrompt(null);
       store.notify();
@@ -299,6 +389,11 @@ async function bootstrap(): Promise<void> {
         if (isPlaying) {
           interactionSystem.update(dt);
           inventorySystem.update(dt, true);
+          if (npcBehaviorSystem.update(dt, true)) {
+            physicsSync.syncBodiesFromEntities();
+          }
+          combatSystem.update(dt, true);
+          runtimeOverlay?.updateDialogue(dt);
           if (triggerSystem.update(dt, true)) {
             physicsSync.syncBodiesFromEntities();
           }
@@ -306,8 +401,19 @@ async function bootstrap(): Promise<void> {
           const nearest = interactionSystem.getNearest();
           const trgPrompt = triggerSystem.getActivePrompt();
           const pickPrompt = inventorySystem.getActivePrompt();
+          const npcPrompt = npcBehaviorSystem.getActivePrompt();
           runtimeOverlay?.setPrompt(
-            pickPrompt ? pickPrompt.prompt : trgPrompt ? trgPrompt.prompt : nearest ? nearest.interaction.prompt : null
+            runtimeOverlay.isDialogueOpen()
+              ? null
+              : pickPrompt
+              ? pickPrompt.prompt
+              : npcPrompt
+              ? npcPrompt.prompt
+              : trgPrompt
+              ? trgPrompt.prompt
+              : nearest
+              ? nearest.interaction.prompt
+              : null
           );
         } else {
           if (triggerSystem.update(dt, false)) {
@@ -389,12 +495,32 @@ async function bootstrap(): Promise<void> {
     }
 
     if (playController.getMode() === 'play') {
+      if (runtimeOverlay?.isDialogueOpen()) {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          runtimeOverlay.closeDialogue();
+          return;
+        }
+        if (/^[1-9]$/.test(ev.key)) {
+          ev.preventDefault();
+          runtimeOverlay.selectDialogueChoice(Number(ev.key) - 1);
+          return;
+        }
+        if (ev.key.toLowerCase() === 'e' || ev.key === ' ' || ev.key === 'Enter') {
+          ev.preventDefault();
+          runtimeOverlay.advanceDialogue();
+          return;
+        }
+      }
       if (!typing && ev.key.toLowerCase() === 'i') {
         ev.preventDefault();
         runtimeOverlay?.toggleInventory();
       } else if (!typing && ev.key.toLowerCase() === 'q') {
         ev.preventDefault();
         runtimeOverlay?.toggleQuestLog();
+      } else if (!typing && ev.key.toLowerCase() === 'r' && combatSystem.getSnapshot().playerDefeated) {
+        ev.preventDefault();
+        combatSystem.respawnPlayer();
       }
       return;
     }

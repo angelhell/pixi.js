@@ -11,6 +11,7 @@ import {
   InteractionComponent,
   LightEmitterComponent,
   MovementComponent,
+  NpcAgentComponent,
   PARTICLE_EMITTER_PRESETS,
   ParticleEmitterComponent,
   SpriteComponent,
@@ -25,6 +26,7 @@ import { IRenderBackend } from '../rendering/Renderer';
 import { RenderLayerId } from '../rendering/RenderLayers';
 import { hydrateEntity, SerializedScene, serializeEntity } from '../world/SceneSerializer';
 import { World } from '../world/World';
+import { CombatSystem } from './CombatSystem';
 import { InventorySystem } from './InventorySystem';
 import { QuestSystem } from './QuestSystem';
 
@@ -44,6 +46,7 @@ export interface RuntimeServices {
   renderSync: RenderSyncSystem;
   inventory?: InventorySystem;
   quests?: QuestSystem;
+  combatSystem?: CombatSystem;
   onObjectiveProgress?: (activated: number, total: number, lastMessage?: string) => void;
 }
 
@@ -82,8 +85,10 @@ export class RuntimeScene {
 
     if (sceneData.projectionMode === 'isometric') {
       movementSystem.setWorldBounds(0.6, 0.6, sceneData.tileLayer.width - 0.8, sceneData.tileLayer.height - 0.8);
+      services.combatSystem?.setWorldBounds(0.6, 0.6, sceneData.tileLayer.width - 0.8, sceneData.tileLayer.height - 0.8);
     } else {
       movementSystem.setWorldBounds(40, 52, sceneData.bounds.width - 40, sceneData.bounds.height - 40);
+      services.combatSystem?.setWorldBounds(40, 52, sceneData.bounds.width - 40, sceneData.bounds.height - 40);
     }
 
     // 1. Skybox
@@ -197,6 +202,11 @@ export class RuntimeScene {
       if (trigger && trigger.targetEntityId !== null) {
         const mappedTarget = idMap.get(trigger.targetEntityId);
         trigger.targetEntityId = mappedTarget !== undefined ? mappedTarget : null;
+      }
+      const npc = entity.getComponent<NpcAgentComponent>('npcAgent');
+      if (npc && npc.interactTargetEntityId !== null) {
+        const mappedNpcTarget = idMap.get(npc.interactTargetEntityId);
+        npc.interactTargetEntityId = mappedNpcTarget !== undefined ? mappedNpcTarget : null;
       }
     }
 

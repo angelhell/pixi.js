@@ -772,12 +772,13 @@ describe('PIXI FORGE Editor & Runtime Suite', () => {
     expect(mainQuest.objectives.find((o) => o.id === 'use_west_portal')?.completed).toBe(true);
     expect(quests.getState().eventLog.some((e) => e.type === 'portal_use' && e.targetName === 'WestGrovePortal')).toBe(true);
 
-    // 3. Collect SanctumGoldKey -> completes final objective & entire quest, auto-advances tracker
+    // 3. Collect SanctumGoldKey & speak with Elder Lyra -> completes final objective & entire quest, auto-advances tracker
     const keyEnt = services.entities.getAll().find((e) => e.name === 'SanctumGoldKey')!;
     const keyTr = keyEnt.getComponent<TransformComponent>('transform')!;
     heroTr.x = keyTr.x;
     heroTr.y = keyTr.y;
     inv.update(0.2, true);
+    quests.recordEvent({ type: 'npc_talk', targetName: 'ElderLyra', detail: 'Elder Lyra' });
 
     const playSnap = store.runtimeScene.exportSnapshot(services)!;
     const completedMain = playSnap.quests!.quests.find((q) => q.id === 'paths_of_sanctuary')!;

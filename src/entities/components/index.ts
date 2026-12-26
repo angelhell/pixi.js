@@ -190,6 +190,8 @@ export interface InventoryItem {
   quantity: number;
   description: string;
   color: number;
+  healAmount?: number;
+  attackBonus?: number;
 }
 
 export interface InventoryState {
@@ -209,6 +211,173 @@ export interface ItemPickupComponent extends BaseComponent {
   radius: number;
   autoPickup: boolean;
   collected: boolean;
+  healAmount?: number;
+  attackBonus?: number;
+}
+
+export type CombatFaction = 'player' | 'enemy' | 'neutral';
+
+export interface CombatStatsComponent extends BaseComponent {
+  readonly type: 'combat';
+  enabled: boolean;
+  faction: CombatFaction;
+  maxHp: number;
+  hp: number;
+  attackDamage: number;
+  attackRange: number;
+  attackCooldown: number;
+  knockback: number;
+  respawnDelay: number;
+  /** Runtime combat tracking state (not serialized) */
+  cooldownTimer: number;
+  invulnTimer: number;
+  hitFlashTimer: number;
+  attackSwingTimer: number;
+  swingDirX: number;
+  swingDirY: number;
+  defeated: boolean;
+  respawnTimer: number;
+}
+
+export type NpcRole = 'friendly' | 'merchant' | 'quest_giver' | 'guard' | 'enemy';
+export type NpcBehaviorMode = 'idle' | 'patrol' | 'chase' | 'flee';
+export type NpcRouteMode = 'loop' | 'pingpong' | 'once';
+export type NpcInteractAction =
+  | 'dialogue'
+  | 'dialogue_and_open_door'
+  | 'toggle_door'
+  | 'awaken_shrine'
+  | 'grant_item'
+  | 'quest_hint'
+  | 'heal_toast'
+  | 'alert';
+export type NpcAiState = 'idle' | 'patrol' | 'wait' | 'chase' | 'flee' | 'alert' | 'return_home';
+
+export type BehaviorTreeComposite = 'selector' | 'sequence';
+export type BehaviorTreeCondition =
+  | 'always'
+  | 'player_in_aggro'
+  | 'player_in_attack'
+  | 'player_in_interact'
+  | 'has_waypoints'
+  | 'not_waiting';
+export type BehaviorTreeAction =
+  | 'patrol'
+  | 'chase'
+  | 'flee'
+  | 'wait'
+  | 'alert'
+  | 'return_home'
+  | 'idle';
+
+export interface NpcBehaviorNode {
+  id: string;
+  label: string;
+  enabled: boolean;
+  condition: BehaviorTreeCondition;
+  action: BehaviorTreeAction;
+}
+
+export interface NpcWaypoint {
+  x: number;
+  y: number;
+  waitTime: number;
+}
+
+export type DialogueSfxId =
+  | 'none'
+  | 'dialogue_blip'
+  | 'dialogue_warm'
+  | 'dialogue_chime'
+  | 'dialogue_warn'
+  | 'dialogue_magic'
+  | 'dialogue_select'
+  | 'shrine_activate'
+  | 'footstep'
+  | 'dash';
+
+export type DialogueChoiceAction =
+  | 'none'
+  | 'open_door'
+  | 'awaken_shrine'
+  | 'grant_item'
+  | 'quest_hint'
+  | 'alert';
+
+export interface DialogueChoice {
+  id: string;
+  label: string;
+  targetNodeId: string | null;
+  sfx: DialogueSfxId;
+  action?: DialogueChoiceAction;
+}
+
+export type DialogueEmotion =
+  | 'neutral'
+  | 'warm'
+  | 'curious'
+  | 'concerned'
+  | 'alert'
+  | 'mystic';
+
+export interface DialogueTreeNode {
+  id: string;
+  speaker: string;
+  text: string;
+  x: number;
+  y: number;
+  sfx: DialogueSfxId;
+  emotion?: DialogueEmotion;
+  typewriterSpeed?: number;
+  nextNodeId: string | null;
+  choices: DialogueChoice[];
+}
+
+export interface NpcDialogueTree {
+  rootNodeId: string | null;
+  nodes: DialogueTreeNode[];
+}
+
+export interface NpcDialogueLine {
+  id: string;
+  speaker: string;
+  text: string;
+}
+
+export interface NpcAgentComponent extends BaseComponent {
+  readonly type: 'npcAgent';
+  agentId: string;
+  displayName: string;
+  role: NpcRole;
+  behavior: NpcBehaviorMode;
+  enabled: boolean;
+  moveSpeed: number;
+  aggroRadius: number;
+  attackRadius: number;
+  interactRadius: number;
+  routeMode: NpcRouteMode;
+  waypoints: NpcWaypoint[];
+  treeRootType: BehaviorTreeComposite;
+  behaviorTree: NpcBehaviorNode[];
+  dialoguePrompt: string;
+  dialogueLines: NpcDialogueLine[];
+  dialogueTree: NpcDialogueTree;
+  onInteractAction: NpcInteractAction;
+  interactTargetEntityId: number | null;
+  interactItemId: string;
+  interactItemName: string;
+  interactOnce: boolean;
+  accentColor: number;
+  /** Runtime AI tracking state (not serialized) */
+  aiState: NpcAiState;
+  activeTreeNodeId: string | null;
+  currentWaypointIdx: number;
+  routeDir: 1 | -1;
+  waitTimer: number;
+  alertCooldown: number;
+  interactTriggered: boolean;
+  homeX: number | null;
+  homeY: number | null;
 }
 
 export type ParticlePresetConfig = Omit<ParticleEmitterComponent, 'type' | 'emitterId' | 'preset' | 'enabled' | 'offsetX' | 'offsetY'>;
@@ -511,5 +680,220 @@ export function createItemPickup(
     radius: options.radius ?? 56,
     autoPickup: options.autoPickup ?? true,
     collected: options.collected ?? false,
+    healAmount: options.healAmount,
+    attackBonus: options.attackBonus,
+  };
+}
+
+export function createCombat(
+  options?: Partial<Omit<CombatStatsComponent, 'type'>>
+): CombatStatsComponent {
+  const faction: CombatFaction = options?.faction ?? 'enemy';
+  const maxHp = Math.max(1, Math.round(options?.maxHp ?? (faction === 'player' ? 100 : 85)));
+  const hp = Math.max(1, Math.min(maxHp, Math.round(options?.hp ?? maxHp)));
+  return {
+    type: 'combat',
+    enabled: options?.enabled ?? true,
+    faction,
+    maxHp,
+    hp,
+    attackDamage: Math.max(1, Math.round(options?.attackDamage ?? (faction === 'player' ? 18 : 14))),
+    attackRange: Math.max(24, Math.round(options?.attackRange ?? (faction === 'player' ? 76 : 48))),
+    attackCooldown: Math.max(0.15, Number(options?.attackCooldown ?? (faction === 'player' ? 0.38 : 1.1))),
+    knockback: Math.max(0, Math.round(options?.knockback ?? (faction === 'player' ? 145 : 115))),
+    respawnDelay: Math.max(0, Number(options?.respawnDelay ?? 0)),
+    cooldownTimer: 0,
+    invulnTimer: 0,
+    hitFlashTimer: 0,
+    attackSwingTimer: 0,
+    swingDirX: 1,
+    swingDirY: 0,
+    defeated: false,
+    respawnTimer: 0,
+  };
+}
+
+export function buildDefaultBehaviorTree(
+  role: NpcRole,
+  behavior: NpcBehaviorMode
+): NpcBehaviorNode[] {
+  if (role === 'enemy') {
+    const nodes: NpcBehaviorNode[] = [
+      { id: 'bt_alert', label: 'Intercept Player', enabled: true, condition: 'player_in_attack', action: 'alert' },
+      { id: 'bt_chase', label: 'Pursue Intruder', enabled: true, condition: 'player_in_aggro', action: 'chase' },
+    ];
+    if (behavior === 'patrol') {
+      nodes.push({ id: 'bt_patrol', label: 'Patrol Route', enabled: true, condition: 'has_waypoints', action: 'patrol' });
+    }
+    nodes.push({ id: 'bt_idle', label: 'Hold Post', enabled: true, condition: 'always', action: 'idle' });
+    return nodes;
+  }
+  if (behavior === 'flee') {
+    return [
+      { id: 'bt_flee', label: 'Evade Player', enabled: true, condition: 'player_in_aggro', action: 'flee' },
+      { id: 'bt_patrol', label: 'Wander Route', enabled: true, condition: 'has_waypoints', action: 'patrol' },
+      { id: 'bt_idle', label: 'Stand Idle', enabled: true, condition: 'always', action: 'idle' },
+    ];
+  }
+  if (behavior === 'chase') {
+    return [
+      { id: 'bt_chase', label: 'Approach Player', enabled: true, condition: 'player_in_aggro', action: 'chase' },
+      { id: 'bt_patrol', label: 'Patrol Route', enabled: true, condition: 'has_waypoints', action: 'patrol' },
+      { id: 'bt_idle', label: 'Stand Idle', enabled: true, condition: 'always', action: 'idle' },
+    ];
+  }
+  if (behavior === 'patrol') {
+    const nodes: NpcBehaviorNode[] = [];
+    if (role === 'guard') {
+      nodes.push({ id: 'bt_chase', label: 'Challenge Intruder', enabled: true, condition: 'player_in_aggro', action: 'chase' });
+    }
+    nodes.push({ id: 'bt_patrol', label: 'Follow Patrol Route', enabled: true, condition: 'has_waypoints', action: 'patrol' });
+    nodes.push({ id: 'bt_idle', label: 'Stand Idle', enabled: true, condition: 'always', action: 'idle' });
+    return nodes;
+  }
+  return [{ id: 'bt_idle', label: 'Stand Idle', enabled: true, condition: 'always', action: 'idle' }];
+}
+
+export function cloneDialogueTree(tree: NpcDialogueTree): NpcDialogueTree {
+  return {
+    rootNodeId: tree.rootNodeId ?? tree.nodes[0]?.id ?? null,
+    nodes: (tree.nodes ?? []).map((n, idx) => ({
+      id: n.id || `dlg_${idx + 1}`,
+      speaker: n.speaker ?? '',
+      text: n.text ?? '',
+      x: Number.isFinite(n.x) ? n.x : 20 + (idx % 2) * 145,
+      y: Number.isFinite(n.y) ? n.y : 16 + idx * 78,
+      sfx: n.sfx ?? 'dialogue_blip',
+      emotion: n.emotion ?? 'neutral',
+      typewriterSpeed: Number.isFinite(n.typewriterSpeed)
+        ? Math.max(12, Math.min(140, n.typewriterSpeed!))
+        : 42,
+      nextNodeId: n.nextNodeId ?? null,
+      choices: (n.choices ?? []).map((c, cIdx) => ({
+        id: c.id || `ch_${idx + 1}_${cIdx + 1}`,
+        label: c.label ?? 'Continue',
+        targetNodeId: c.targetNodeId ?? null,
+        sfx: c.sfx ?? 'dialogue_select',
+        action: c.action ?? 'none',
+      })),
+    })),
+  };
+}
+
+export function buildDialogueTreeFromLines(
+  lines: NpcDialogueLine[],
+  defaultSpeaker: string
+): NpcDialogueTree {
+  if (!lines || lines.length === 0) {
+    return { rootNodeId: null, nodes: [] };
+  }
+  const nodes: DialogueTreeNode[] = lines.map((line, idx) => {
+    const id = line.id || `dlg_${idx + 1}`;
+    const nextLine = lines[idx + 1];
+    return {
+      id,
+      speaker: line.speaker || defaultSpeaker,
+      text: line.text || '',
+      x: 84,
+      y: 16 + idx * 76,
+      sfx: idx === 0 ? 'dialogue_warm' : 'dialogue_blip',
+      emotion: idx === 0 ? 'warm' : 'neutral',
+      typewriterSpeed: 42,
+      nextNodeId: nextLine ? nextLine.id || `dlg_${idx + 2}` : null,
+      choices: [],
+    };
+  });
+  return {
+    rootNodeId: nodes[0]?.id ?? null,
+    nodes,
+  };
+}
+
+export function syncDialogueLinesFromTree(tree: NpcDialogueTree): NpcDialogueLine[] {
+  return tree.nodes.map((n) => ({
+    id: n.id,
+    speaker: n.speaker,
+    text: n.text,
+  }));
+}
+
+export function createNpcAgent(
+  options: Pick<NpcAgentComponent, 'agentId'> &
+    Partial<Omit<NpcAgentComponent, 'type' | 'agentId'>>
+): NpcAgentComponent {
+  const role: NpcRole = options.role ?? 'friendly';
+  const defaultColor =
+    role === 'enemy'
+      ? 0xf43f5e
+      : role === 'guard'
+      ? 0xf59e0b
+      : role === 'quest_giver'
+      ? 0x38bdf8
+      : role === 'merchant'
+      ? 0xc084fc
+      : 0x34d399;
+  const defaultBehavior: NpcBehaviorMode =
+    options.behavior ?? (role === 'enemy' || role === 'guard' ? 'patrol' : 'idle');
+  const displayName = options.displayName ?? (role === 'enemy' ? 'Sanctum Warden' : 'Traveler NPC');
+  const behaviorTree =
+    options.behaviorTree && options.behaviorTree.length > 0
+      ? options.behaviorTree.map((n, i) => ({
+          id: n.id || `bt_${i + 1}`,
+          label: n.label || n.action,
+          enabled: n.enabled ?? true,
+          condition: n.condition ?? 'always',
+          action: n.action ?? 'idle',
+        }))
+      : buildDefaultBehaviorTree(role, defaultBehavior);
+
+  const initialLines = (options.dialogueLines ?? []).map((d, i) => ({
+    id: d.id || `line_${i + 1}`,
+    speaker: d.speaker || displayName,
+    text: d.text || '',
+  }));
+  const dialogueTree =
+    options.dialogueTree && options.dialogueTree.nodes.length > 0
+      ? cloneDialogueTree(options.dialogueTree)
+      : buildDialogueTreeFromLines(initialLines, displayName);
+  const syncedLines =
+    dialogueTree.nodes.length > 0 ? syncDialogueLinesFromTree(dialogueTree) : initialLines;
+
+  return {
+    type: 'npcAgent',
+    agentId: options.agentId,
+    displayName,
+    role,
+    behavior: defaultBehavior,
+    enabled: options.enabled ?? true,
+    moveSpeed: options.moveSpeed ?? (role === 'enemy' ? 115 : 82),
+    aggroRadius: options.aggroRadius ?? (role === 'enemy' ? 190 : 120),
+    attackRadius: options.attackRadius ?? 42,
+    interactRadius: options.interactRadius ?? 88,
+    routeMode: options.routeMode ?? 'pingpong',
+    waypoints: (options.waypoints ?? []).map((w) => ({
+      x: w.x,
+      y: w.y,
+      waitTime: Math.max(0, w.waitTime ?? 0.8),
+    })),
+    treeRootType: options.treeRootType ?? 'selector',
+    behaviorTree,
+    dialoguePrompt: options.dialoguePrompt ?? `Speak with ${displayName} [E]`,
+    dialogueLines: syncedLines,
+    dialogueTree,
+    onInteractAction: options.onInteractAction ?? (role === 'enemy' ? 'alert' : 'dialogue'),
+    interactTargetEntityId: options.interactTargetEntityId ?? null,
+    interactItemId: options.interactItemId ?? '',
+    interactItemName: options.interactItemName ?? 'Sanctum Token',
+    interactOnce: options.interactOnce ?? false,
+    accentColor: options.accentColor ?? defaultColor,
+    aiState: 'idle',
+    activeTreeNodeId: null,
+    currentWaypointIdx: 0,
+    routeDir: 1,
+    waitTimer: 0,
+    alertCooldown: 0,
+    interactTriggered: false,
+    homeX: null,
+    homeY: null,
   };
 }

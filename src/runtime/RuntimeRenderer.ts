@@ -1,5 +1,10 @@
 import { InventoryEquipSlot, InventoryState } from '../entities/components';
+import { ActiveDialogueRequest } from '../entities/systems/NpcBehaviorSystem';
 import { SerializedScene } from '../world/SceneSerializer';
+import { World } from '../world/World';
+import { CombatHUD } from './CombatHUD';
+import { CombatHudSnapshot } from './CombatSystem';
+import { DialogueHUD } from './DialogueHUD';
 import { InventoryHUD } from './InventoryHUD';
 import { QuestLogHUD } from './QuestLogHUD';
 import { QuestLogState } from './QuestSystem';
@@ -14,6 +19,9 @@ export interface RuntimeOverlayCallbacks {
   onEquipItem: (itemId: string, slot?: InventoryEquipSlot) => void;
   onUnequipSlot: (slot: InventoryEquipSlot) => void;
   onSelectActiveQuest: (questId: string) => void;
+  onAttack?: () => void;
+  onUsePotion?: (itemId?: string) => void;
+  onRespawn?: () => void;
 }
 
 export class RuntimeRenderer {
@@ -25,8 +33,10 @@ export class RuntimeRenderer {
   private muteBtn: HTMLButtonElement | null = null;
   private invBtn: HTMLButtonElement | null = null;
   private questBtn: HTMLButtonElement | null = null;
+  private combatHud: CombatHUD | null = null;
   private invHud: InventoryHUD | null = null;
   private questHud: QuestLogHUD | null = null;
+  private dialogueHud: DialogueHUD | null = null;
   private toastEl: HTMLElement | null = null;
   private toastTimer: number | null = null;
 
@@ -55,7 +65,7 @@ export class RuntimeRenderer {
           <button type="button" class="pf-rt-btn pf-rt-stop" data-rt-stop>Stop &amp; Return</button>
         </div>
       </div>
-      <div class="pf-runtime-hint">WASD / Arrows Move &middot; Shift Run &middot; Space Dash &middot; E Interact &middot; I Inventory &middot; Q Quests &middot; Esc Pause</div>
+      <div class="pf-runtime-hint">WASD Move &middot; Space Dash &middot; J / Click Strike &middot; H Heal &middot; E Interact &middot; I Bag &middot; Q Quests</div>
       <div class="pf-runtime-prompt hidden" data-prompt></div>
       <div class="pf-runtime-toast hidden" data-toast></div>
     `;
@@ -71,9 +81,18 @@ export class RuntimeRenderer {
     this.questBtn = root.querySelector('[data-rt-quest]');
     this.toastEl = root.querySelector('[data-toast]');
 
+    this.combatHud = new CombatHUD({
+      onAttack: () => this.callbacks.onAttack?.(),
+      onUsePotion: () => this.callbacks.onUsePotion?.(),
+      onRespawn: () => this.callbacks.onRespawn?.(),
+      onRestart: () => this.callbacks.onRestart(),
+    });
+    this.combatHud.mount(root);
+
     this.invHud = new InventoryHUD({
       onEquipItem: (itemId, slot) => this.callbacks.onEquipItem(itemId, slot),
       onUnequipSlot: (slot) => this.callbacks.onUnequipSlot(slot),
+      onUseItem: (itemId) => this.callbacks.onUsePotion?.(itemId),
       onOpenChange: (open) => this.invBtn?.classList.toggle('active', open),
     });
     this.invHud.mount(root);
@@ -83,6 +102,9 @@ export class RuntimeRenderer {
       onOpenChange: (open) => this.questBtn?.classList.toggle('active', open),
     });
     this.questHud.mount(root);
+
+    this.dialogueHud = new DialogueHUD();
+    this.dialogueHud.mount(root);
 
     this.questBtn?.addEventListener('click', () => this.toggleQuestLog());
     this.invBtn?.addEventListener('click', () => this.toggleInventory());
@@ -98,12 +120,18 @@ export class RuntimeRenderer {
     if (!this.root) return;
     this.root.classList.toggle('hidden', !visible);
     if (!visible) {
+      this.combatHud?.clear();
       this.invHud?.setOpen(false);
       this.questHud?.setOpen(false);
+      this.dialogueHud?.close();
     }
     if (scene && this.statusEl) {
       this.statusEl.textContent = `${scene.name} (${scene.projectionMode === 'isometric' ? 'Isometric' : '2.5D'})`;
     }
+  }
+
+  updateCombat(snap: CombatHudSnapshot, world: World): void {
+    this.combatHud?.update(snap, world);
   }
 
   setPaused(paused: boolean): void {
@@ -146,6 +174,30 @@ export class RuntimeRenderer {
     this.questBtn?.classList.toggle('active', open);
   }
 
+  openDialogue(req: ActiveDialogueRequest): void {
+    this.dialogueHud?.open(req);
+  }
+
+  isDialogueOpen(): boolean {
+    return this.dialogueHud?.isOpen() ?? false;
+  }
+
+  advanceDialogue(): boolean {
+    return this.dialogueHud?.advance() ?? false;
+  }
+
+  selectDialogueChoice(index: number): boolean {
+    return this.dialogueHud?.selectChoice(index) ?? false;
+  }
+
+  updateDialogue(dt: number): void {
+    this.dialogueHud?.update(dt);
+  }
+
+  closeDialogue(): void {
+    this.dialogueHud?.close();
+  }
+
   setObjective(activated: number, total: number): void {
     if (!this.objectiveEl) return;
     if (total <= 0) {
@@ -179,10 +231,14 @@ export class RuntimeRenderer {
 
   unmount(): void {
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.combatHud?.unmount();
+    this.combatHud = null;
     this.invHud?.unmount();
     this.invHud = null;
     this.questHud?.unmount();
     this.questHud = null;
+    this.dialogueHud?.unmount();
+    this.dialogueHud = null;
     this.root?.remove();
     this.root = null;
   }

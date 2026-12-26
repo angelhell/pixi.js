@@ -4,6 +4,7 @@ import {
   InventoryItemCategory,
   InventoryState,
 } from '../entities/components';
+import { resolvePotionHealAmount, resolveWeaponAttackBonus } from './CombatSystem';
 import { canEquipInSlot, getDefaultSlotForCategory } from './InventorySystem';
 
 export type InventoryFilterTab = 'all' | 'key' | 'weapon' | 'items';
@@ -11,6 +12,7 @@ export type InventoryFilterTab = 'all' | 'key' | 'weapon' | 'items';
 export interface InventoryHUDCallbacks {
   onEquipItem: (itemId: string, slot?: InventoryEquipSlot) => void;
   onUnequipSlot: (slot: InventoryEquipSlot) => void;
+  onUseItem?: (itemId: string) => void;
   onOpenChange?: (open: boolean) => void;
 }
 
@@ -228,11 +230,22 @@ export class InventoryHUD {
                   <span class="pf-inv-detail-icon" style="color:${numToHex(selectedItem.color)}">${categorySvg(selectedItem.category)}</span>
                   <div class="pf-inv-detail-meta">
                     <div class="pf-inv-detail-name">${escapeHtml(selectedItem.name)}</div>
-                    <div class="pf-inv-detail-cat">${categoryLabel(selectedItem.category)} &middot; Qty ${selectedItem.quantity}</div>
+                    <div class="pf-inv-detail-cat">${categoryLabel(selectedItem.category)} &middot; Qty ${selectedItem.quantity}${
+                      selectedItem.category === 'weapon'
+                        ? ` &middot; +${resolveWeaponAttackBonus(selectedItem)} ATK`
+                        : selectedItem.category === 'consumable'
+                        ? ` &middot; +${resolvePotionHealAmount(selectedItem)} HP`
+                        : ''
+                    }</div>
                   </div>
                 </div>
                 <p class="pf-inv-detail-desc">${escapeHtml(selectedItem.description)}</p>
                 <div class="pf-inv-detail-actions">
+                  ${
+                    selectedItem.category === 'consumable'
+                      ? `<button type="button" class="pf-rt-btn pf-inv-use-btn" data-inv-use="${escapeAttr(selectedItem.id)}">Use (+${resolvePotionHealAmount(selectedItem)} HP)</button>`
+                      : ''
+                  }
                   ${
                     selectedSlot
                       ? `<button type="button" class="pf-rt-btn" data-inv-unequip="${selectedSlot}">Unequip (${selectedSlot})</button>`
@@ -365,6 +378,11 @@ export class InventoryHUD {
       this.draggingItem = null;
       this.clearSlotHighlights();
       if (fromSlot) this.callbacks.onUnequipSlot(fromSlot);
+    });
+
+    this.container.querySelector('[data-inv-use]')?.addEventListener('click', (ev) => {
+      const id = (ev.currentTarget as HTMLElement).getAttribute('data-inv-use');
+      if (id) this.callbacks.onUseItem?.(id);
     });
 
     this.container.querySelector('[data-inv-equip]')?.addEventListener('click', (ev) => {

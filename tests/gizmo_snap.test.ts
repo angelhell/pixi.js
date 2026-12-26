@@ -4,7 +4,9 @@ import {
   findNearestAlignTargets,
   getWorldAlignThreshold,
   resolveSnappedPosition,
+  snapAngleRad,
   SnapCandidate,
+  snapScale,
   snapToGrid,
 } from '../src/editor/GizmoSnap';
 
@@ -202,5 +204,14 @@ describe('GizmoSnap & Alignment Guides', () => {
     );
     expect(suggestions.bestX?.name).toBe('SanctumNorthArch');
     expect(suggestions.bestY?.name).toBe('SanctumNorthArch');
+  });
+
+  it('snaps rotation angles and uniform scale values for transform gizmos', () => {
+    expect((snapAngleRad((41 * Math.PI) / 180, 15) * 180) / Math.PI).toBeCloseTo(45, 3);
+    expect((snapAngleRad((-8 * Math.PI) / 180, 15) * 180) / Math.PI).toBeCloseTo(-15, 3);
+    expect(snapScale(1.14, 0.1)).toBe(1.1);
+    expect(snapScale(1.16, 0.1)).toBe(1.2);
+    expect(snapScale(0.05, 0.1, 0.2, 4)).toBe(0.2);
+    expect(snapScale(5.2, 0.1, 0.2, 4)).toBe(4);
   });
 });

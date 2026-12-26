@@ -1,7 +1,9 @@
 import {
+  CombatStatsComponent,
   DepthComponent,
   DoorComponent,
   LightEmitterComponent,
+  NpcAgentComponent,
   ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
@@ -10,7 +12,7 @@ import {
 import { Entity } from '../entities/Entity';
 import { serializeEntity, SerializedEntity } from '../world/SceneSerializer';
 import { EditorStore, EditorTool, ViewportDisplayMode } from './EditorStore';
-import { AlignmentGuide, resolveSnappedPosition } from './GizmoSnap';
+import { AlignmentGuide, resolveSnappedPosition, snapAngleRad, snapScale } from './GizmoSnap';
 
 type GizmoHandle =
   | 'none'
@@ -25,7 +27,10 @@ type GizmoHandle =
   | 'emitter-offset'
   | 'trigger-size'
   | 'trigger-offset'
-  | 'portal-target';
+  | 'portal-target'
+  | 'npc-waypoint'
+  | 'npc-radius'
+  | 'combat-range';
 
 export class Viewport {
   private root: HTMLElement | null = null;
@@ -45,6 +50,8 @@ export class Viewport {
   private dragStartScreen = { x: 0, y: 0 };
   private dragInitialEntity: SerializedEntity | null = null;
   private dragInitialCam = { x: 0, y: 0 };
+  private draggingWaypointIdx = -1;
+  private hoveredWaypointIdx = -1;
   private tilePainting = false;
   private cursorWorld = { x: 0, y: 0 };
   private hoveredHandle: GizmoHandle = 'none';
@@ -55,7 +62,7 @@ export class Viewport {
     z: number;
     gridX: boolean;
     gridY: boolean;
-    mode: 'entity' | 'portal' | 'trigger';
+    mode: 'entity' | 'portal' | 'trigger' | 'npc';
   } | null = null;
   private lastSelectedId: number | null = null;
 
@@ -551,10 +558,15 @@ export class Viewport {
           const piv = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
           const a0 = Math.atan2(this.dragStartScreen.y - piv.y, this.dragStartScreen.x - piv.x);
           const a1 = Math.atan2(sy - piv.y, sx - piv.x);
-          tr.rotation = Number((initTr.rotation + (a1 - a0)).toFixed(3));
+          const rawRot = initTr.rotation + (a1 - a0);
+          tr.rotation = Number((snapOn && !bypass ? snapAngleRad(rawRot, 15) : rawRot).toFixed(3));
         } else if (this.gizmoDragging === 'scale') {
           const distDelta = (sx - this.dragStartScreen.x - (sy - this.dragStartScreen.y)) * 0.008;
-          const nextS = Math.max(0.2, Math.min(4, Number((initTr.scaleX + distDelta).toFixed(2))));
+          const rawScale = initTr.scaleX + distDelta;
+          const nextS =
+            snapOn && !bypass
+              ? snapScale(rawScale, 0.1, 0.2, 4)
+              : Math.max(0.2, Math.min(4, Number(rawScale.toFixed(2))));
           tr.scaleX = nextS;
           tr.scaleY = nextS;
         } else if (this.gizmoDragging === 'light-radius') {
@@ -587,12 +599,38 @@ export class Viewport {
           const em = ent.getComponent<ParticleEmitterComponent>('particleEmitter');
           const initEm = this.dragInitialEntity.particleEmitter;
           if (em && initEm) {
-            const dxScreen = (sx - this.dragStartScreen.x) / Math.max(0.1, world.camera.zoom);
-            const dyScreen = (sy - this.dragStartScreen.y) / Math.max(0.1, world.camera.zoom);
-            const nx = initEm.offsetX + dxScreen;
-            const ny = initEm.offsetY + dyScreen;
-            em.offsetX = Math.max(-160, Math.min(160, Math.round(nx)));
-            em.offsetY = Math.max(-200, Math.min(100, Math.round(ny)));
+            const z = Math.max(0.1, world.camera.zoom);
+            const dxScreen = (sx - this.dragStartScreen.x) / z;
+            const dyScreen = (sy - this.dragStartScreen.y) / z;
+            const wt = this.store.services.entities.getWorldTransform(ent);
+            const rawWorldX = wt.x + initEm.offsetX + dxScreen;
+            const rawWorldY = wt.y + initEm.offsetY + dyScreen;
+            const candidates = this.store.getSnapCandidatesForEntity(ent.id, linkedId);
+            const res = resolveSnappedPosition({
+              rawX: rawWorldX,
+              rawY: rawWorldY,
+              projectionMode: projMode,
+              gridSize: Math.max(8, Math.round(gridSize * 0.5)),
+              snapEnabled: snapOn,
+              alignGuidesEnabled: guidesOn,
+              bypass,
+              zoom: world.camera.zoom,
+              candidates,
+              linkedTargetId: linkedId,
+            });
+            em.offsetX = Math.max(-160, Math.min(160, Math.round(res.x - wt.x)));
+            em.offsetY = Math.max(-200, Math.min(100, Math.round(res.y - wt.y)));
+            this.activeGuides = res.guides;
+            if (res.snappedToGridX || res.snappedToGridY || res.guides.length > 0) {
+              this.lastSnapState = {
+                x: wt.x + em.offsetX,
+                y: wt.y + em.offsetY,
+                z: wt.z,
+                gridX: res.snappedToGridX,
+                gridY: res.snappedToGridY,
+                mode: 'trigger',
+              };
+            }
           }
         } else if (this.gizmoDragging === 'trigger-size') {
           const trg = ent.getComponent<TriggerVolumeComponent>('triggerVolume');
@@ -678,6 +716,59 @@ export class Viewport {
                 mode: 'portal',
               };
             }
+          }
+        } else if (this.gizmoDragging === 'npc-waypoint' && this.draggingWaypointIdx >= 0) {
+          const npc = ent.getComponent<NpcAgentComponent>('npcAgent');
+          const wp = npc?.waypoints[this.draggingWaypointIdx];
+          if (npc && wp) {
+            const candidates = this.store.getSnapCandidatesForEntity(ent.id, null);
+            const res = resolveSnappedPosition({
+              rawX: worldPt.x,
+              rawY: worldPt.y,
+              projectionMode: projMode,
+              gridSize,
+              snapEnabled: snapOn,
+              alignGuidesEnabled: guidesOn,
+              bypass,
+              zoom: world.camera.zoom,
+              candidates,
+            });
+            wp.x = res.x;
+            wp.y = res.y;
+            this.activeGuides = res.guides;
+            if (res.snappedToGridX || res.snappedToGridY || res.guides.length > 0) {
+              this.lastSnapState = {
+                x: res.x,
+                y: res.y,
+                z: 0,
+                gridX: res.snappedToGridX,
+                gridY: res.snappedToGridY,
+                mode: 'npc',
+              };
+            }
+          }
+        } else if (this.gizmoDragging === 'npc-radius') {
+          const npc = ent.getComponent<NpcAgentComponent>('npcAgent');
+          if (npc) {
+            const wt = this.store.services.entities.getWorldTransform(ent);
+            const ep = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
+            const rawDist = Math.abs(sx - ep.x) / Math.max(0.05, world.camera.zoom);
+            const snapped = bypass ? Math.round(rawDist) : Math.max(30, Math.round(rawDist / 5) * 5);
+            const nextRad = Math.max(30, Math.min(520, snapped));
+            if (npc.role === 'enemy' || npc.role === 'guard') {
+              npc.aggroRadius = nextRad;
+            } else {
+              npc.interactRadius = Math.min(260, nextRad);
+            }
+          }
+        } else if (this.gizmoDragging === 'combat-range') {
+          const cb = ent.getComponent<CombatStatsComponent>('combat');
+          if (cb) {
+            const wt = this.store.services.entities.getWorldTransform(ent);
+            const ep = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
+            const rawDist = Math.hypot(sx - ep.x, sy - ep.y) / Math.max(0.05, world.camera.zoom);
+            const snapped = bypass ? Math.round(rawDist) : Math.max(24, Math.round(rawDist / 4) * 4);
+            cb.attackRange = Math.max(24, Math.min(360, snapped));
           }
         }
         this.store.services.renderSync.sync();
@@ -809,6 +900,66 @@ export class Viewport {
             }
           });
         }
+      } else if (this.gizmoDragging === 'npc-waypoint' && this.dragInitialEntity) {
+        const ent = this.store.getSelectedEntity();
+        const npc = ent?.getComponent<NpcAgentComponent>('npcAgent');
+        const initNpc = this.dragInitialEntity.npcAgent;
+        const idx = this.draggingWaypointIdx;
+        if (
+          ent &&
+          npc &&
+          initNpc &&
+          idx >= 0 &&
+          npc.waypoints[idx] &&
+          initNpc.waypoints[idx] &&
+          (npc.waypoints[idx].x !== initNpc.waypoints[idx].x ||
+            npc.waypoints[idx].y !== initNpc.waypoints[idx].y)
+        ) {
+          const finalX = npc.waypoints[idx].x;
+          const finalY = npc.waypoints[idx].y;
+          const before = this.dragInitialEntity;
+          this.store.commitEntitySnapshotChange(ent.id, `Move ${ent.name} Waypoint ${idx + 1}`, before, (target) => {
+            const agent = target.getComponent<NpcAgentComponent>('npcAgent');
+            const w = agent?.waypoints[idx];
+            if (w) {
+              w.x = finalX;
+              w.y = finalY;
+            }
+          });
+        }
+      } else if (this.gizmoDragging === 'npc-radius' && this.dragInitialEntity) {
+        const ent = this.store.getSelectedEntity();
+        const npc = ent?.getComponent<NpcAgentComponent>('npcAgent');
+        const initNpc = this.dragInitialEntity.npcAgent;
+        if (
+          ent &&
+          npc &&
+          initNpc &&
+          (npc.aggroRadius !== initNpc.aggroRadius || npc.interactRadius !== initNpc.interactRadius)
+        ) {
+          const finalAggro = npc.aggroRadius;
+          const finalInteract = npc.interactRadius;
+          const before = this.dragInitialEntity;
+          this.store.commitEntitySnapshotChange(ent.id, `Resize ${ent.name} AI Radius`, before, (target) => {
+            const agent = target.getComponent<NpcAgentComponent>('npcAgent');
+            if (agent) {
+              agent.aggroRadius = finalAggro;
+              agent.interactRadius = finalInteract;
+            }
+          });
+        }
+      } else if (this.gizmoDragging === 'combat-range' && this.dragInitialEntity) {
+        const ent = this.store.getSelectedEntity();
+        const cb = ent?.getComponent<CombatStatsComponent>('combat');
+        const initCb = this.dragInitialEntity.combat;
+        if (ent && cb && initCb && cb.attackRange !== initCb.attackRange) {
+          const finalRange = cb.attackRange;
+          const before = this.dragInitialEntity;
+          this.store.commitEntitySnapshotChange(ent.id, `Resize ${ent.name} Attack Range`, before, (target) => {
+            const comp = target.getComponent<CombatStatsComponent>('combat');
+            if (comp) comp.attackRange = finalRange;
+          });
+        }
       } else if (this.gizmoDragging !== 'none' && this.dragInitialEntity) {
         const ent = this.store.getSelectedEntity();
         const tr = ent?.getComponent<TransformComponent>('transform');
@@ -852,6 +1003,7 @@ export class Viewport {
       this.panRightButton = false;
       this.tilePainting = false;
       this.gizmoDragging = 'none';
+      this.draggingWaypointIdx = -1;
       this.dragInitialEntity = null;
       this.activeGuides = [];
       this.lastSnapState = null;
@@ -991,6 +1143,37 @@ export class Viewport {
       }
     }
 
+    const npc = entity.getComponent<NpcAgentComponent>('npcAgent');
+    if (npc && npc.enabled) {
+      for (let i = 0; i < npc.waypoints.length; i++) {
+        const wp = npc.waypoints[i];
+        if (!wp) continue;
+        const wpp = world.coordinates.worldToScreen(wp.x, wp.y, world.camera, 0);
+        if (Math.hypot(sx - wpp.x, sy - wpp.y) <= 13) {
+          this.hoveredWaypointIdx = i;
+          if (this.gizmoDragging === 'none') {
+            this.draggingWaypointIdx = i;
+          }
+          return 'npc-waypoint';
+        }
+      }
+      const isHostile = npc.role === 'enemy' || npc.role === 'guard';
+      const rWorld = isHostile ? npc.aggroRadius : npc.interactRadius;
+      const rPx = rWorld * world.camera.zoom;
+      if (Math.hypot(sx - (p.x + rPx), sy - p.y) <= 11) {
+        return 'npc-radius';
+      }
+    }
+    this.hoveredWaypointIdx = -1;
+
+    const combat = entity.getComponent<CombatStatsComponent>('combat');
+    if (combat && combat.enabled) {
+      const crPx = combat.attackRange * world.camera.zoom;
+      if (Math.hypot(sx - (p.x - crPx), sy - p.y) <= 11) {
+        return 'combat-range';
+      }
+    }
+
     const tool: EditorTool = this.store.getTool();
 
     if (tool === 'move') {
@@ -1032,6 +1215,7 @@ export class Viewport {
     if (isPlay) {
       if (this.store.isCollidersVisible()) {
         this.drawTriggerVolumes(ctx, null);
+        this.drawNpcRoutes(ctx, null);
         this.drawColliders(ctx);
       }
       return;
@@ -1052,12 +1236,307 @@ export class Viewport {
 
     const selected = this.store.getSelectedEntity();
     this.drawTriggerVolumes(ctx, selected?.id ?? null);
+    this.drawNpcRoutes(ctx, selected?.id ?? null);
+    this.drawCombatOverlays(ctx, selected?.id ?? null);
     if (selected) {
       this.drawSelectionAndGizmo(ctx, selected);
     }
     if (this.activeGuides.length > 0 || this.lastSnapState) {
       this.drawAlignmentGuides(ctx, w, h);
     }
+  }
+
+  private drawCombatOverlays(ctx: CanvasRenderingContext2D, selectedId: number | null): void {
+    const world = this.store.services.world;
+    const cam = world.camera;
+    const z = cam.zoom;
+    const combatants = this.store.services.entities.query('transform', 'combat');
+    if (combatants.length === 0) return;
+
+    ctx.save();
+    for (const ent of combatants) {
+      if (!ent.visible) continue;
+      const combat = ent.getComponent<CombatStatsComponent>('combat');
+      if (!combat || !combat.enabled) continue;
+      const isSelected = ent.id === selectedId;
+      if (!isSelected && combat.faction !== 'enemy') continue;
+
+      const wt = this.store.services.entities.getWorldTransform(ent);
+      const pivot = world.coordinates.worldToScreen(wt.x, wt.y, cam, wt.z);
+      const color =
+        combat.faction === 'enemy' ? '#fb7185' : combat.faction === 'player' ? '#38bdf8' : '#94a3b8';
+      const rPx = Math.max(8, combat.attackRange * z);
+
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = isSelected ? 0.68 : 0.28;
+      ctx.lineWidth = isSelected ? 1.6 : 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(pivot.x, pivot.y, rPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+
+      if (isSelected && !ent.locked) {
+        const hx = pivot.x - rPx;
+        const hy = pivot.y;
+        const isHot = this.hoveredHandle === 'combat-range' || this.gizmoDragging === 'combat-range';
+        ctx.fillStyle = isHot ? '#ffffff' : color;
+        ctx.beginPath();
+        ctx.arc(hx, hy, isHot ? 6 : 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0d0f13';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        if (isHot) {
+          const label = `ATK ${Math.round(combat.attackRange)}px · ${Math.round(combat.attackDamage)} DMG`;
+          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          const tw = ctx.measureText(label).width + 10;
+          ctx.fillStyle = 'rgba(13, 15, 19, 0.94)';
+          ctx.fillRect(hx - tw - 10, hy - 8, tw, 16);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(hx - tw - 10, hy - 8, tw, 16);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText(label, hx - tw - 5, hy + 3.5);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawNpcRoutes(ctx: CanvasRenderingContext2D, selectedId: number | null): void {
+    const world = this.store.services.world;
+    const cam = world.camera;
+    const z = cam.zoom;
+    const npcs = this.store.services.entities.query('transform', 'npcAgent');
+    if (npcs.length === 0) return;
+
+    ctx.save();
+    for (const ent of npcs) {
+      if (!ent.visible) continue;
+      const npc = ent.getComponent<NpcAgentComponent>('npcAgent');
+      if (!npc || !npc.enabled) continue;
+      const wt = this.store.services.entities.getWorldTransform(ent);
+      const pivot = world.coordinates.worldToScreen(wt.x, wt.y, cam, wt.z);
+      const isSelected = ent.id === selectedId;
+      const isHostile = npc.role === 'enemy' || npc.role === 'guard';
+      const hex = `#${(npc.accentColor >>> 0).toString(16).padStart(6, '0').slice(-6)}`;
+
+      // Aggro or Interact Radius ring
+      const primaryRadius = isHostile ? npc.aggroRadius : npc.interactRadius;
+      const rPx = Math.max(8, primaryRadius * z);
+      ctx.save();
+      ctx.strokeStyle = hex;
+      ctx.globalAlpha = isSelected ? 0.55 : 0.24;
+      ctx.lineWidth = isSelected ? 1.5 : 1;
+      ctx.setLineDash(isHostile ? [6, 5] : [3, 4]);
+      ctx.beginPath();
+      ctx.arc(pivot.x, pivot.y, rPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Inner attack radius ring for enemies when selected
+      if (isSelected && npc.role === 'enemy' && npc.attackRadius > 0) {
+        ctx.strokeStyle = '#fb7185';
+        ctx.globalAlpha = 0.5;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(pivot.x, pivot.y, Math.max(6, npc.attackRadius * z), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+
+      // Draggable radius handle on selected unlocked entity
+      if (isSelected && !ent.locked) {
+        const hx = pivot.x + rPx;
+        const hy = pivot.y;
+        const isRadHot = this.hoveredHandle === 'npc-radius' || this.gizmoDragging === 'npc-radius';
+        ctx.fillStyle = isRadHot ? '#ffffff' : hex;
+        ctx.beginPath();
+        ctx.arc(hx, hy, isRadHot ? 6 : 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0d0f13';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        if (isRadHot) {
+          const rLabel = `${isHostile ? 'AGGRO' : 'TALK'} ${Math.round(primaryRadius)}px`;
+          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          const tw = ctx.measureText(rLabel).width + 10;
+          ctx.fillStyle = 'rgba(13, 15, 19, 0.92)';
+          ctx.fillRect(hx + 10, hy - 8, tw, 16);
+          ctx.strokeStyle = hex;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(hx + 10, hy - 8, tw, 16);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText(rLabel, hx + 15, hy + 3.5);
+        }
+      }
+
+      // Patrol route polyline & draggable waypoint nodes
+      if (npc.waypoints.length > 0) {
+        const pts = npc.waypoints.map((wp) => world.coordinates.worldToScreen(wp.x, wp.y, cam, 0));
+        const firstPt = pts[0];
+
+        if (firstPt) {
+          // Tether from entity pivot to first waypoint
+          ctx.strokeStyle = hex;
+          ctx.globalAlpha = isSelected ? 0.55 : 0.25;
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(pivot.x, pivot.y);
+          ctx.lineTo(firstPt.x, firstPt.y);
+          ctx.stroke();
+
+          // Route path segments
+          ctx.globalAlpha = isSelected ? 0.92 : 0.55;
+          ctx.lineWidth = isSelected ? 2 : 1.4;
+          ctx.setLineDash(npc.routeMode === 'pingpong' ? [7, 4] : [5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(firstPt.x, firstPt.y);
+          for (let i = 1; i < pts.length; i++) {
+            const p = pts[i];
+            if (p) ctx.lineTo(p.x, p.y);
+          }
+          if (npc.routeMode === 'loop' && pts.length > 2) {
+            ctx.lineTo(firstPt.x, firstPt.y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+        }
+
+        // Direction arrowhead between waypoints
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
+          if (!a || !b) continue;
+          const mx = (a.x + b.x) * 0.5;
+          const my = (a.y + b.y) * 0.5;
+          const ang = Math.atan2(b.y - a.y, b.x - a.x);
+          const hl = isSelected ? 6.5 : 5;
+          ctx.fillStyle = hex;
+          ctx.beginPath();
+          ctx.moveTo(mx + Math.cos(ang) * hl, my + Math.sin(ang) * hl);
+          ctx.lineTo(mx - Math.cos(ang - 0.55) * hl, my - Math.sin(ang - 0.55) * hl);
+          ctx.lineTo(mx - Math.cos(ang + 0.55) * hl, my - Math.sin(ang + 0.55) * hl);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Numbered waypoint nodes
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const wp = npc.waypoints[i];
+          if (!pt) continue;
+          const isHot =
+            isSelected &&
+            ((this.hoveredHandle === 'npc-waypoint' && this.hoveredWaypointIdx === i) ||
+              (this.gizmoDragging === 'npc-waypoint' && this.draggingWaypointIdx === i));
+          const rad = isSelected ? (isHot ? 11 : 9.5) : 7.5;
+
+          ctx.fillStyle = isHot ? '#ffffff' : '#0f172a';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = hex;
+          ctx.lineWidth = isSelected ? 2 : 1.5;
+          ctx.stroke();
+
+          ctx.font = `bold ${isSelected ? 10 : 9}px JetBrains Mono, monospace`;
+          ctx.fillStyle = isHot ? '#0f172a' : '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(i + 1), pt.x, pt.y + 0.5);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+
+          if (isHot && wp) {
+            const snapTag =
+              this.gizmoDragging === 'npc-waypoint' && this.activeGuides.length > 0
+                ? ' ALIGN'
+                : this.gizmoDragging === 'npc-waypoint' &&
+                  (this.lastSnapState?.gridX || this.lastSnapState?.gridY)
+                ? ' SNAP'
+                : '';
+            const label = `WP#${i + 1} ${Math.round(wp.x)},${Math.round(wp.y)}${snapTag}`;
+            ctx.font = 'bold 10px JetBrains Mono, monospace';
+            const tw = ctx.measureText(label).width + 10;
+            ctx.fillStyle = 'rgba(13, 15, 19, 0.94)';
+            ctx.fillRect(pt.x + 14, pt.y - 9, tw, 16);
+            ctx.strokeStyle = snapTag === ' ALIGN' ? 'rgba(34, 211, 238, 0.8)' : hex;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(pt.x + 14, pt.y - 9, tw, 16);
+            ctx.fillStyle = snapTag === ' ALIGN' ? '#67e8f9' : '#f8fafc';
+            ctx.fillText(label, pt.x + 19, pt.y + 2.5);
+          }
+        }
+      }
+
+      // Custom interaction trigger target tether (e.g., NPC -> Door / Shrine)
+      if (npc.interactTargetEntityId !== null) {
+        const target = this.store.services.entities.getEntity(npc.interactTargetEntityId);
+        if (target && target.hasComponent('transform')) {
+          const tWt = this.store.services.entities.getWorldTransform(target);
+          const tp = world.coordinates.worldToScreen(tWt.x, tWt.y - 16, cam, tWt.z);
+          ctx.save();
+          ctx.strokeStyle = '#34d399';
+          ctx.globalAlpha = isSelected ? 0.9 : 0.45;
+          ctx.lineWidth = isSelected ? 1.8 : 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(pivot.x, pivot.y - 14);
+          ctx.lineTo(tp.x, tp.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const ang = Math.atan2(tp.y - (pivot.y - 14), tp.x - pivot.x);
+          const hl = isSelected ? 8 : 6;
+          ctx.fillStyle = '#34d399';
+          ctx.beginPath();
+          ctx.moveTo(tp.x, tp.y);
+          ctx.lineTo(tp.x - Math.cos(ang - 0.45) * hl, tp.y - Math.sin(ang - 0.45) * hl);
+          ctx.lineTo(tp.x - Math.cos(ang + 0.45) * hl, tp.y - Math.sin(ang + 0.45) * hl);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Role / AI state badge above entity
+      const badgeLabel =
+        npc.role === 'enemy'
+          ? npc.aiState === 'chase'
+            ? 'CHASE'
+            : npc.aiState === 'alert'
+            ? 'ALERT!'
+            : npc.aiState === 'return_home'
+            ? 'HOME'
+            : 'ENEMY'
+          : npc.aiState === 'flee'
+          ? 'FLEE'
+          : npc.role === 'quest_giver'
+          ? 'QUEST'
+          : npc.role === 'merchant'
+          ? 'SHOP'
+          : npc.role === 'guard'
+          ? 'GUARD'
+          : 'NPC';
+      ctx.font = 'bold 9px JetBrains Mono, monospace';
+      const bw = ctx.measureText(badgeLabel).width + 10;
+      const bx = pivot.x - bw * 0.5;
+      const by = pivot.y - 78 * Math.min(1.2, Math.max(0.75, z));
+      ctx.fillStyle = 'rgba(13, 15, 19, 0.88)';
+      ctx.fillRect(bx, by, bw, 14);
+      ctx.strokeStyle = hex;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, bw, 14);
+      ctx.fillStyle = hex;
+      ctx.fillText(badgeLabel, bx + 5, by + 10);
+    }
+    ctx.restore();
   }
 
   private drawTriggerVolumes(ctx: CanvasRenderingContext2D, selectedId: number | null): void {
@@ -1376,10 +1855,13 @@ export class Viewport {
         this.lastSnapState.z
       );
       const isPortal = this.lastSnapState.mode === 'portal';
+      const isNpc = this.lastSnapState.mode === 'npc';
       const ringColor = this.activeGuides.length > 0
         ? '#22d3ee'
         : isPortal
         ? '#c084fc'
+        : isNpc
+        ? '#f472b6'
         : '#38bdf8';
 
       if (this.lastSnapState.gridX || this.lastSnapState.gridY) {
@@ -1855,7 +2337,7 @@ export class Viewport {
       ctx.lineWidth = 1;
       ctx.strokeRect(p.x - 6, p.y - 6, 12, 12);
     } else if (tool === 'rotate') {
-      ctx.strokeStyle = this.hoveredHandle === 'rotate' ? '#fcd34d' : '#f59e0b';
+      ctx.strokeStyle = this.hoveredHandle === 'rotate' || this.gizmoDragging === 'rotate' ? '#fcd34d' : '#f59e0b';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(p.x, p.y, 42, 0, Math.PI * 2);
@@ -1870,6 +2352,19 @@ export class Viewport {
       ctx.beginPath();
       ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
       ctx.fill();
+      if (this.gizmoDragging === 'rotate' || this.hoveredHandle === 'rotate') {
+        const deg = Math.round((wt.rotation * 180) / Math.PI);
+        const label = `ROT:${deg}\u00b0${this.store.isSnapEnabled() ? ' SNAP' : ''}`;
+        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        const lw = ctx.measureText(label).width + 10;
+        ctx.fillStyle = 'rgba(13, 15, 19, 0.92)';
+        ctx.fillRect(hx + 10, hy - 8, lw, 16);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.7)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hx + 10, hy - 8, lw, 16);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillText(label, hx + 15, hy + 3.5);
+      }
     } else if (tool === 'scale') {
       ctx.strokeStyle = '#a855f7';
       ctx.lineWidth = 1.8;
@@ -1877,8 +2372,20 @@ export class Viewport {
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(p.x + 42, p.y - 42);
       ctx.stroke();
-      ctx.fillStyle = this.hoveredHandle === 'scale' ? '#e9d5ff' : '#a855f7';
+      ctx.fillStyle = this.hoveredHandle === 'scale' || this.gizmoDragging === 'scale' ? '#e9d5ff' : '#a855f7';
       ctx.fillRect(p.x + 36, p.y - 48, 12, 12);
+      if (this.gizmoDragging === 'scale' || this.hoveredHandle === 'scale') {
+        const label = `SCL:${wt.scaleX.toFixed(2)}x${this.store.isSnapEnabled() ? ' SNAP' : ''}`;
+        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        const lw = ctx.measureText(label).width + 10;
+        ctx.fillStyle = 'rgba(13, 15, 19, 0.92)';
+        ctx.fillRect(p.x + 52, p.y - 50, lw, 16);
+        ctx.strokeStyle = 'rgba(192, 132, 252, 0.7)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(p.x + 52, p.y - 50, lw, 16);
+        ctx.fillStyle = '#e9d5ff';
+        ctx.fillText(label, p.x + 57, p.y - 38.5);
+      }
     }
 
     ctx.restore();

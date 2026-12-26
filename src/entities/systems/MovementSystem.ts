@@ -3,7 +3,7 @@ import { PhysicsWorld } from '../../physics/PhysicsWorld';
 import { CoordinateSystem } from '../../world/CoordinateSystem';
 import { clamp } from '../../utils/MathUtils';
 import { EntityManager } from '../EntityManager';
-import { ColliderComponent, MovementComponent, TransformComponent } from '../components';
+import { ColliderComponent, CombatStatsComponent, MovementComponent, TransformComponent } from '../components';
 
 export class MovementSystem {
   public worldBounds = { minX: 32, minY: 32, maxX: 2368, maxY: 1568 };
@@ -31,7 +31,12 @@ export class MovementSystem {
         move.dashCooldown = Math.max(0, move.dashCooldown - fixedDt);
       }
 
-      if (move.isPlayerControlled) {
+      const combat = entity.getComponent<CombatStatsComponent>('combat');
+      if (combat?.defeated) {
+        move.vx = 0;
+        move.vy = 0;
+        move.isDashing = false;
+      } else if (move.isPlayerControlled) {
         const axes = this.input.getMovementAxes();
         move.isRunning = this.input.isActionActive('run');
 

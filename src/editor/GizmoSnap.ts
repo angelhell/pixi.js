@@ -67,6 +67,17 @@ export function snapToGrid(
   return Math.round(value / step) * step;
 }
 
+export function snapAngleRad(angleRad: number, stepDeg = 15): number {
+  const stepRad = (Math.max(1, stepDeg) * Math.PI) / 180;
+  return Math.round(angleRad / stepRad) * stepRad;
+}
+
+export function snapScale(scale: number, step = 0.1, min = 0.2, max = 4): number {
+  const safeStep = Math.max(0.01, step);
+  const snapped = Math.round(scale / safeStep) * safeStep;
+  return Math.max(min, Math.min(max, Number(snapped.toFixed(2))));
+}
+
 export function getWorldAlignThreshold(
   projectionMode: ProjectionKind,
   screenThresholdPx = 10,

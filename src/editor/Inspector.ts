@@ -2,12 +2,20 @@ import { CollisionLayerName } from '../physics/CollisionLayers';
 import { RenderLayerId } from '../rendering/RenderLayers';
 import {
   AnimationComponent,
+  BehaviorTreeAction,
+  BehaviorTreeComposite,
+  BehaviorTreeCondition,
+  buildDefaultBehaviorTree,
   ColliderComponent,
+  CombatFaction,
+  CombatStatsComponent,
   createCollider,
+  createCombat,
   createDepth,
   createDoor,
   createItemPickup,
   createLightEmitter,
+  createNpcAgent,
   createParticleEmitter,
   createSprite,
   createTriggerVolume,
@@ -17,6 +25,11 @@ import {
   InventoryItemCategory,
   ItemPickupComponent,
   LightEmitterComponent,
+  NpcAgentComponent,
+  NpcBehaviorMode,
+  NpcInteractAction,
+  NpcRole,
+  NpcRouteMode,
   PARTICLE_EMITTER_PRESETS,
   ParticleEmitterComponent,
   ParticleEmitterPreset,
@@ -29,6 +42,7 @@ import {
 import { Entity } from '../entities/Entity';
 import { ColorGradePreset } from '../rendering/Filters/ColorGradingFilter';
 import { serializeEntity, SerializedScene } from '../world/SceneSerializer';
+import { DialogueTreeEditor } from './DialogueTreeEditor';
 import { EditorStore } from './EditorStore';
 import { findNearestAlignTargets } from './GizmoSnap';
 
@@ -53,8 +67,11 @@ export class Inspector {
   private root: HTMLElement | null = null;
   private unsub: (() => void) | null = null;
   private lastRenderedEntityId: number | null = null;
+  private readonly dialogueTreeEditor: DialogueTreeEditor;
 
-  constructor(private readonly store: EditorStore) {}
+  constructor(private readonly store: EditorStore) {
+    this.dialogueTreeEditor = new DialogueTreeEditor(store);
+  }
 
   mount(parent: HTMLElement): void {
     this.root = parent;
@@ -92,6 +109,8 @@ export class Inspector {
     const trigger = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
     const door = entity.getComponent<DoorComponent>('door');
     const pickup = entity.getComponent<ItemPickupComponent>('itemPickup');
+    const npc = entity.getComponent<NpcAgentComponent>('npcAgent');
+    const combat = entity.getComponent<CombatStatsComponent>('combat');
     const anim = entity.getComponent<AnimationComponent>('animation');
 
     const textureKeys = this.store.services.renderer.textures.listIds();
@@ -109,7 +128,6 @@ export class Inspector {
     const guidesEnabled = this.store.isAlignGuidesEnabled();
     const gridSize = this.store.getGridSize();
     const isIso = this.store.services.world.getProjectionMode() === 'isometric';
-    const isInteractive = Boolean(door || trigger);
     const snapCandidates = tr ? this.store.getSnapCandidatesForEntity(entity.id, trigger?.targetEntityId ?? null) : [];
     const entityWt = tr ? this.store.services.entities.getWorldTransform(entity) : { x: 0, y: 0, z: 0 };
     const alignSuggestions = tr
@@ -223,18 +241,18 @@ export class Inspector {
                   <div class="flex items-center gap-1.5">
                     <button class="pf-btn pf-btn-surface !h-[21px] flex-1" data-ins-snap-now ${entity.locked ? 'disabled' : ''} title="Snap entity X/Y position to the active grid">Snap to Grid</button>
                     ${
-                      isInteractive && alignSuggestions.bestX
+                      alignSuggestions.bestX
                         ? `<button class="pf-btn pf-btn-surface !h-[21px] !px-2" data-ins-align-x="${alignSuggestions.bestX.id}" ${entity.locked ? 'disabled' : ''} title="Align X with ${escapeAttr(alignSuggestions.bestX.name)} (${Math.round(alignSuggestions.bestX.x)})">Align X</button>`
                         : ''
                     }
                     ${
-                      isInteractive && alignSuggestions.bestY
+                      alignSuggestions.bestY
                         ? `<button class="pf-btn pf-btn-surface !h-[21px] !px-2" data-ins-align-y="${alignSuggestions.bestY.id}" ${entity.locked ? 'disabled' : ''} title="Align Y with ${escapeAttr(alignSuggestions.bestY.name)} (${Math.round(alignSuggestions.bestY.y)})">Align Y</button>`
                         : ''
                     }
                   </div>
                   ${
-                    isInteractive && (alignSuggestions.bestX || alignSuggestions.bestY)
+                    alignSuggestions.bestX || alignSuggestions.bestY
                       ? `<div class="text-[10px] text-[var(--pf-text-dim)] truncate">Guides: ${[
                           alignSuggestions.bestX ? `X→${escapeHtml(alignSuggestions.bestX.name)}` : '',
                           alignSuggestions.bestY ? `Y→${escapeHtml(alignSuggestions.bestY.name)}` : '',
@@ -829,8 +847,291 @@ export class Inspector {
                 <div class="pf-field-row">
                   <span class="pf-field-label">Description</span>
                   <input class="pf-input" type="text" value="${escapeAttr(pickup.description)}" data-ins="itemdesc" />
-                </div>`
+                </div>
+                ${
+                  pickup.category === 'consumable'
+                    ? `<div class="pf-field-row">
+                        <span class="pf-field-label">Heal HP</span>
+                        <input class="pf-input" type="number" min="1" max="500" step="5" value="${Math.round(pickup.healAmount ?? 45)}" data-ins="itemheal" title="HP restored when consumed" />
+                      </div>`
+                    : pickup.category === 'weapon'
+                    ? `<div class="pf-field-row">
+                        <span class="pf-field-label">ATK Bonus</span>
+                        <input class="pf-input" type="number" min="0" max="250" step="1" value="${Math.round(pickup.attackBonus ?? 10)}" data-ins="itematk" title="Bonus melee damage when equipped" />
+                      </div>`
+                    : ''
+                }`
               : `<div class="text-[11px] text-[var(--pf-text-muted)]">No item pickup attached.</div>`
+          }
+        </div>
+
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>NPC AI, Behavior Tree &amp; Route</span>
+            ${
+              !npc
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="npcAgent">Add NPC / AI</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="npcAgent">Remove</button>`
+            }
+          </div>
+          ${
+            npc
+              ? `<div class="flex items-center justify-between gap-2 pb-1">
+                  <label class="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                    <input type="checkbox" ${npc.enabled ? 'checked' : ''} data-ins="npcon" /> Enabled
+                  </label>
+                  <span class="pf-num text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--pf-surface)] border border-[var(--pf-border)]" style="color:${numToHex(npc.accentColor)}">${escapeHtml(npc.aiState)}</span>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Display Name</span>
+                  <input class="pf-input" type="text" value="${escapeAttr(npc.displayName)}" data-ins="npcname" />
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Role / Mode</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <select class="pf-select" data-ins="npcrole" title="NPC Role">
+                      <option value="friendly" ${npc.role === 'friendly' ? 'selected' : ''}>Friendly</option>
+                      <option value="quest_giver" ${npc.role === 'quest_giver' ? 'selected' : ''}>Quest Giver</option>
+                      <option value="merchant" ${npc.role === 'merchant' ? 'selected' : ''}>Merchant</option>
+                      <option value="guard" ${npc.role === 'guard' ? 'selected' : ''}>Guard</option>
+                      <option value="enemy" ${npc.role === 'enemy' ? 'selected' : ''}>Enemy AI</option>
+                    </select>
+                    <select class="pf-select" data-ins="npcbehav" title="Base AI Behavior">
+                      <option value="idle" ${npc.behavior === 'idle' ? 'selected' : ''}>Idle</option>
+                      <option value="patrol" ${npc.behavior === 'patrol' ? 'selected' : ''}>Patrol Route</option>
+                      <option value="chase" ${npc.behavior === 'chase' ? 'selected' : ''}>Chase Player</option>
+                      <option value="flee" ${npc.behavior === 'flee' ? 'selected' : ''}>Flee Player</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Speed / Route</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" min="20" max="400" step="5" value="${Math.round(npc.moveSpeed)}" data-ins="npcspeed" title="Patrol Speed (px/s)" />
+                    <select class="pf-select" data-ins="npcroute" title="Waypoint Route Mode">
+                      <option value="pingpong" ${npc.routeMode === 'pingpong' ? 'selected' : ''}>Ping-Pong</option>
+                      <option value="loop" ${npc.routeMode === 'loop' ? 'selected' : ''}>Loop</option>
+                      <option value="once" ${npc.routeMode === 'once' ? 'selected' : ''}>Once</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Aggro / Attack</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" min="30" max="520" step="5" value="${Math.round(npc.aggroRadius)}" data-ins="npcaggro" title="Aggro / Sight Radius" />
+                    <input class="pf-input" type="number" min="20" max="200" step="4" value="${Math.round(npc.attackRadius)}" data-ins="npcatk" title="Alert / Attack Radius" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Talk Radius</span>
+                  <div class="flex items-center gap-2">
+                    <input class="pf-input flex-1" type="number" min="30" max="260" step="5" value="${Math.round(npc.interactRadius)}" data-ins="npcintrad" title="Interaction Radius" />
+                    <input type="color" class="h-6 w-10 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer shrink-0" value="${numToHex(npc.accentColor)}" data-ins="npccol" title="Gizmo &amp; Dialogue Accent Color" />
+                  </div>
+                </div>
+
+                <div class="mt-2 pt-2 border-t border-[var(--pf-border)] space-y-1.5">
+                  <div class="flex items-center justify-between gap-1.5">
+                    <span class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)]">Behavior Tree (${npc.behaviorTree.length})</span>
+                    <div class="flex items-center gap-1">
+                      <button class="pf-btn pf-btn-surface !h-[19px] !px-1.5 !text-[10px]" data-bt-reset title="Rebuild default tree for current role">Reset</button>
+                      <button class="pf-btn pf-btn-surface !h-[19px] !px-2 !text-[10px]" data-bt-add>+ Node</button>
+                    </div>
+                  </div>
+                  <div class="pf-field-row">
+                    <span class="pf-field-label">Root Node</span>
+                    <select class="pf-select !h-[21px] !text-[10px]" data-ins="btroot" title="Composite Evaluation Mode">
+                      <option value="selector" ${npc.treeRootType === 'selector' ? 'selected' : ''}>Selector (?) First Match</option>
+                      <option value="sequence" ${npc.treeRootType === 'sequence' ? 'selected' : ''}>Sequence (&rarr;) All Pass</option>
+                    </select>
+                  </div>
+                  ${
+                    npc.behaviorTree.length === 0
+                      ? `<div class="text-[10px] text-[var(--pf-text-muted)]">No tree nodes. Click + Node or Reset.</div>`
+                      : `<div class="space-y-1 pl-1.5 border-l-2 border-[var(--pf-border)]">
+                          ${npc.behaviorTree
+                            .map((node, idx) => {
+                              const isActiveNode = npc.activeTreeNodeId === node.id;
+                              return `
+                            <div class="p-1.5 rounded bg-[var(--pf-surface)] border ${isActiveNode ? 'border-sky-400/80' : 'border-[var(--pf-border)]'} space-y-1" data-bt-row="${idx}">
+                              <div class="flex items-center gap-1">
+                                <input type="checkbox" ${node.enabled ? 'checked' : ''} data-bt-on="${idx}" title="Enable branch" />
+                                <span class="pf-num text-[9px] text-[var(--pf-text-muted)]">#${idx + 1}</span>
+                                <input class="pf-input !h-[19px] !px-1 !text-[10px] flex-1 min-w-0" type="text" value="${escapeAttr(node.label)}" data-bt-label="${idx}" placeholder="Node label" />
+                                <button class="pf-btn pf-btn-surface !h-[18px] !w-[16px] !p-0 !text-[9px]" data-bt-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move priority up">&uarr;</button>
+                                <button class="pf-btn pf-btn-surface !h-[18px] !w-[16px] !p-0 !text-[9px]" data-bt-dn="${idx}" ${idx === npc.behaviorTree.length - 1 ? 'disabled' : ''} title="Move priority down">&darr;</button>
+                                <button class="pf-btn !h-[18px] !w-[16px] !p-0 text-red-400" data-bt-del="${idx}" title="Delete node">&times;</button>
+                              </div>
+                              <div class="grid grid-cols-2 gap-1">
+                                <select class="pf-select !h-[20px] !text-[10px] !px-1" data-bt-cond="${idx}" title="Condition">
+                                  <option value="always" ${node.condition === 'always' ? 'selected' : ''}>If: Always</option>
+                                  <option value="player_in_aggro" ${node.condition === 'player_in_aggro' ? 'selected' : ''}>If: In Aggro</option>
+                                  <option value="player_in_attack" ${node.condition === 'player_in_attack' ? 'selected' : ''}>If: In Attack</option>
+                                  <option value="player_in_interact" ${node.condition === 'player_in_interact' ? 'selected' : ''}>If: In Talk Range</option>
+                                  <option value="has_waypoints" ${node.condition === 'has_waypoints' ? 'selected' : ''}>If: Has Route</option>
+                                  <option value="not_waiting" ${node.condition === 'not_waiting' ? 'selected' : ''}>If: Not Waiting</option>
+                                </select>
+                                <select class="pf-select !h-[20px] !text-[10px] !px-1" data-bt-act="${idx}" title="Action">
+                                  <option value="patrol" ${node.action === 'patrol' ? 'selected' : ''}>Do: Patrol</option>
+                                  <option value="chase" ${node.action === 'chase' ? 'selected' : ''}>Do: Chase</option>
+                                  <option value="flee" ${node.action === 'flee' ? 'selected' : ''}>Do: Flee</option>
+                                  <option value="alert" ${node.action === 'alert' ? 'selected' : ''}>Do: Alert Burst</option>
+                                  <option value="wait" ${node.action === 'wait' ? 'selected' : ''}>Do: Wait</option>
+                                  <option value="return_home" ${node.action === 'return_home' ? 'selected' : ''}>Do: Return Home</option>
+                                  <option value="idle" ${node.action === 'idle' ? 'selected' : ''}>Do: Idle</option>
+                                </select>
+                              </div>
+                            </div>`;
+                            })
+                            .join('')}
+                        </div>`
+                  }
+                </div>
+
+                <div class="mt-2 pt-2 border-t border-[var(--pf-border)] space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)]">Patrol Route (${npc.waypoints.length})</span>
+                    <button class="pf-btn pf-btn-surface !h-[19px] !px-2 !text-[10px]" data-npc-add-wp>+ Add Waypoint</button>
+                  </div>
+                  ${
+                    npc.waypoints.length === 0
+                      ? `<div class="text-[10px] text-[var(--pf-text-muted)]">No waypoints yet. Add points to draw a route.</div>`
+                      : `<div class="grid grid-cols-[14px_minmax(0,1fr)_minmax(0,1fr)_44px_auto_16px] items-center gap-1 px-0.5 text-[9px] uppercase tracking-wider text-[var(--pf-text-muted)]">
+                           <span class="text-center">#</span>
+                           <span class="text-center">X</span>
+                           <span class="text-center">Y</span>
+                           <span class="text-center">Wait</span>
+                           <span></span>
+                           <span></span>
+                         </div>` +
+                        npc.waypoints
+                          .map(
+                            (wp, idx) => `
+                        <div class="grid grid-cols-[14px_minmax(0,1fr)_minmax(0,1fr)_44px_auto_16px] items-center gap-1" data-wp-row="${idx}">
+                          <span class="pf-num text-[10px] text-center font-semibold" style="color:${numToHex(npc.accentColor)}">${idx + 1}</span>
+                          <input class="pf-input !h-[21px] !px-1 !text-[10px] text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" type="number" step="8" value="${Math.round(wp.x)}" data-wp-x="${idx}" aria-label="Waypoint ${idx + 1} X" title="Waypoint X" />
+                          <input class="pf-input !h-[21px] !px-1 !text-[10px] text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" type="number" step="8" value="${Math.round(wp.y)}" data-wp-y="${idx}" aria-label="Waypoint ${idx + 1} Y" title="Waypoint Y" />
+                          <input class="pf-input !h-[21px] !px-1 !text-[10px] text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" type="number" min="0" max="15" step="0.2" value="${Number(wp.waitTime.toFixed(1))}" data-wp-wait="${idx}" aria-label="Waypoint ${idx + 1} wait seconds" title="Wait seconds" />
+                          <button class="pf-btn pf-btn-surface !h-[21px] !px-1 !text-[9px]" data-wp-snap="${idx}" aria-label="Snap waypoint ${idx + 1} to grid" title="Snap waypoint to grid">Snap</button>
+                          <button class="pf-btn !h-[21px] !w-[16px] !p-0 text-red-400" data-wp-del="${idx}" aria-label="Remove waypoint ${idx + 1}" title="Remove waypoint">&times;</button>
+                        </div>`
+                          )
+                          .join('')
+                  }
+                  <div class="text-[10px] text-[var(--pf-text-muted)]">Drag numbered nodes in the viewport to edit routes.</div>
+                </div>
+
+                <div class="mt-2 pt-2 border-t border-[var(--pf-border)] space-y-1.5">
+                  <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)]">Custom Interaction Trigger</div>
+                  <div class="pf-field-row">
+                    <span class="pf-field-label">Prompt</span>
+                    <input class="pf-input" type="text" value="${escapeAttr(npc.dialoguePrompt)}" data-ins="npcprompt" placeholder="Speak [E]" />
+                  </div>
+                  <div class="pf-field-row">
+                    <span class="pf-field-label">On [E] Trigger</span>
+                    <select class="pf-select" data-ins="npcinteract">
+                      <option value="dialogue" ${npc.onInteractAction === 'dialogue' ? 'selected' : ''}>Open Dialogue</option>
+                      <option value="dialogue_and_open_door" ${npc.onInteractAction === 'dialogue_and_open_door' ? 'selected' : ''}>Dialogue + Open Door</option>
+                      <option value="toggle_door" ${npc.onInteractAction === 'toggle_door' ? 'selected' : ''}>Toggle Target Door</option>
+                      <option value="awaken_shrine" ${npc.onInteractAction === 'awaken_shrine' ? 'selected' : ''}>Awaken Target Shrine</option>
+                      <option value="grant_item" ${npc.onInteractAction === 'grant_item' ? 'selected' : ''}>Grant Inventory Item</option>
+                      <option value="quest_hint" ${npc.onInteractAction === 'quest_hint' ? 'selected' : ''}>Quest Dialogue Hint</option>
+                      <option value="heal_toast" ${npc.onInteractAction === 'heal_toast' ? 'selected' : ''}>Spirit Restore Burst</option>
+                      <option value="alert" ${npc.onInteractAction === 'alert' ? 'selected' : ''}>Raise Alert</option>
+                    </select>
+                  </div>
+                  ${
+                    npc.onInteractAction === 'dialogue_and_open_door' ||
+                    npc.onInteractAction === 'toggle_door' ||
+                    npc.onInteractAction === 'awaken_shrine'
+                      ? `<div class="pf-field-row">
+                          <span class="pf-field-label">Target Entity</span>
+                          <select class="pf-select" data-ins="npctarget">
+                            <option value="">None</option>
+                            ${candidateTargets
+                              .map(
+                                (t) =>
+                                  `<option value="${t.id}" ${npc.interactTargetEntityId === t.id ? 'selected' : ''}>${escapeHtml(t.name)}${t.hasComponent('door') ? ' [Door]' : t.hasComponent('interaction') ? ' [Shrine]' : ''}</option>`
+                              )
+                              .join('')}
+                          </select>
+                        </div>`
+                      : ''
+                  }
+                  ${
+                    npc.onInteractAction === 'grant_item'
+                      ? `<div class="pf-field-row">
+                          <span class="pf-field-label">Gift Item</span>
+                          <div class="grid grid-cols-2 gap-1.5">
+                            <input class="pf-input" type="text" value="${escapeAttr(npc.interactItemId)}" data-ins="npcitemid" placeholder="item_id" title="Item ID" />
+                            <input class="pf-input" type="text" value="${escapeAttr(npc.interactItemName)}" data-ins="npcitemname" placeholder="Item Name" title="Display Name" />
+                          </div>
+                        </div>`
+                      : ''
+                  }
+                  <label class="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                    <input type="checkbox" ${npc.interactOnce ? 'checked' : ''} data-ins="npconce" /> Trigger Once Only
+                  </label>
+                </div>
+
+                ${this.dialogueTreeEditor.renderMarkup(entity, npc)}`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No NPC or enemy AI behavior attached.</div>`
+          }
+        </div>
+
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Combat &amp; Vitals</span>
+            ${
+              !combat
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="combat">Add Combat</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="combat">Remove</button>`
+            }
+          </div>
+          ${
+            combat
+              ? `<div class="flex items-center justify-between gap-2 pb-1">
+                  <label class="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                    <input type="checkbox" ${combat.enabled ? 'checked' : ''} data-ins="cbon" /> Enabled
+                  </label>
+                  <span class="pf-num text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--pf-surface)] border border-[var(--pf-border)] ${
+                    combat.faction === 'enemy' ? 'text-rose-400' : combat.faction === 'player' ? 'text-sky-400' : 'text-slate-300'
+                  }">${Math.round(combat.hp)}/${Math.round(combat.maxHp)} HP</span>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Faction</span>
+                  <select class="pf-select" data-ins="cbfaction">
+                    <option value="player" ${combat.faction === 'player' ? 'selected' : ''}>Player</option>
+                    <option value="enemy" ${combat.faction === 'enemy' ? 'selected' : ''}>Enemy</option>
+                    <option value="neutral" ${combat.faction === 'neutral' ? 'selected' : ''}>Neutral</option>
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">HP / Max HP</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" min="0" max="9999" step="5" value="${Math.round(combat.hp)}" data-ins="cbhp" title="Current HP" />
+                    <input class="pf-input" type="number" min="5" max="9999" step="5" value="${Math.round(combat.maxHp)}" data-ins="cbmaxhp" title="Max HP" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Damage / Range</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" min="1" max="500" step="1" value="${Math.round(combat.attackDamage)}" data-ins="cbdmg" title="Base Attack Damage" />
+                    <input class="pf-input" type="number" min="24" max="360" step="4" value="${Math.round(combat.attackRange)}" data-ins="cbrange" title="Melee Strike Range (px)" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Cooldown / Knock</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" min="0.15" max="5" step="0.05" value="${Number(combat.attackCooldown.toFixed(2))}" data-ins="cbcd" title="Attack Cooldown (seconds)" />
+                    <input class="pf-input" type="number" min="0" max="400" step="10" value="${Math.round(combat.knockback)}" data-ins="cbkb" title="Knockback Impulse" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Respawn (s)</span>
+                  <input class="pf-input" type="number" min="0" max="120" step="1" value="${Number(combat.respawnDelay.toFixed(1))}" data-ins="cbrespawn" title="Respawn delay in seconds (0 = stays defeated)" />
+                </div>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No combat stats attached.</div>`
           }
         </div>
 
@@ -1037,6 +1338,36 @@ export class Inspector {
             <span class="pf-field-label">Zoom</span>
             <input class="pf-input" type="number" step="0.1" min="0.4" max="2.5" value="${world.camera.zoom.toFixed(2)}" data-sc-zoom />
           </div>
+        </div>
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Grid &amp; Alignment Guides</span>
+            <span class="text-[10px] font-normal text-[var(--pf-text-muted)]">${world.getProjectionMode() === 'isometric' ? '0.25 tile' : `${this.store.getGridSize()}px`}</span>
+          </div>
+          <div class="flex items-center justify-between gap-2 text-[11px] pb-1">
+            <label class="flex items-center gap-1 cursor-pointer whitespace-nowrap">
+              <input type="checkbox" ${this.store.isGridEnabled() ? 'checked' : ''} data-sc-grid-on /> Grid
+            </label>
+            <label class="flex items-center gap-1 cursor-pointer whitespace-nowrap">
+              <input type="checkbox" ${this.store.isSnapEnabled() ? 'checked' : ''} data-sc-snap-on /> Snap
+            </label>
+            <label class="flex items-center gap-1 cursor-pointer whitespace-nowrap">
+              <input type="checkbox" ${this.store.isAlignGuidesEnabled() ? 'checked' : ''} data-sc-guides-on /> Guides
+            </label>
+          </div>
+          ${
+            world.getProjectionMode() !== 'isometric'
+              ? `<div class="pf-field-row">
+                   <span class="pf-field-label">Grid Size</span>
+                   <select class="pf-select" aria-label="Grid Snap Size" data-sc-gridsize>
+                     ${[16, 32, 48, 64, 96]
+                       .map((s) => `<option value="${s}" ${this.store.getGridSize() === s ? 'selected' : ''}>${s}px</option>`)
+                       .join('')}
+                   </select>
+                 </div>`
+              : ''
+          }
+          <div class="text-[10px] text-[var(--pf-text-muted)]">Hold Alt while dragging gizmos to bypass snap &amp; guides.</div>
         </div>
         <div class="pf-section">
           <div class="pf-section-title"><span>Tile Brush Palette (T)</span></div>
@@ -1259,6 +1590,19 @@ export class Inspector {
 
     this.root.querySelector<HTMLInputElement>('[data-sc-zoom]')?.addEventListener('change', (ev) => {
       this.store.setCameraZoom(Number((ev.target as HTMLInputElement).value));
+    });
+
+    this.root.querySelector<HTMLInputElement>('[data-sc-grid-on]')?.addEventListener('change', () => {
+      this.store.toggleGrid();
+    });
+    this.root.querySelector<HTMLInputElement>('[data-sc-snap-on]')?.addEventListener('change', () => {
+      this.store.toggleSnap();
+    });
+    this.root.querySelector<HTMLInputElement>('[data-sc-guides-on]')?.addEventListener('change', () => {
+      this.store.toggleAlignGuides();
+    });
+    this.root.querySelector<HTMLSelectElement>('[data-sc-gridsize]')?.addEventListener('change', (ev) => {
+      this.store.setGridSize(Number((ev.target as HTMLSelectElement).value));
     });
 
     this.root.querySelectorAll('[data-si-tile]').forEach((btn) => {
@@ -1963,6 +2307,386 @@ export class Inspector {
         if (p) p.description = el.value;
       })
     );
+    bindVal('[data-ins="itemheal"]', 'change', (el) =>
+      commit('Item Heal HP', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.healAmount = Math.max(1, Math.min(500, Math.round(Number(el.value) || 45)));
+      })
+    );
+    bindVal('[data-ins="itematk"]', 'change', (el) =>
+      commit('Item ATK Bonus', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.attackBonus = Math.max(0, Math.min(250, Math.round(Number(el.value) || 0)));
+      })
+    );
+
+    this.root.querySelector('[data-ins-add="combat"]')?.addEventListener('click', () => {
+      commit('Add Combat & Vitals', (e) => {
+        const npcComp = e.getComponent<NpcAgentComponent>('npcAgent');
+        const isEnemy = npcComp?.role === 'enemy';
+        const isPlayer = e.tag === 'player';
+        e.addComponent(
+          createCombat({
+            faction: isEnemy ? 'enemy' : isPlayer ? 'player' : 'neutral',
+            hp: isEnemy ? 90 : 100,
+            maxHp: isEnemy ? 90 : 100,
+            attackDamage: isEnemy ? 14 : 18,
+            attackRange: isEnemy ? 52 : 78,
+            attackCooldown: isEnemy ? 1.05 : 0.36,
+          })
+        );
+      });
+    });
+    bindVal('[data-ins="cbon"]', 'change', (el) =>
+      commit('Toggle Combat Enabled', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) c.enabled = (el as HTMLInputElement).checked;
+      })
+    );
+    bindVal('[data-ins="cbfaction"]', 'change', (el) =>
+      commit('Combat Faction', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) c.faction = el.value as CombatFaction;
+      })
+    );
+    bindVal('[data-ins="cbhp"]', 'change', (el) =>
+      commit('Combat HP', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) c.hp = Math.max(0, Math.min(c.maxHp, Math.round(Number(el.value) || 0)));
+      })
+    );
+    bindVal('[data-ins="cbmaxhp"]', 'change', (el) =>
+      commit('Combat Max HP', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) {
+          c.maxHp = Math.max(5, Math.min(9999, Math.round(Number(el.value) || 100)));
+          c.hp = Math.min(c.hp, c.maxHp);
+        }
+      })
+    );
+    bindVal('[data-ins="cbdmg"]', 'change', (el) =>
+      commit('Combat Attack Damage', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) c.attackDamage = Math.max(1, Math.min(500, Math.round(Number(el.value) || 1)));
+      })
+    );
+    bindVal('[data-ins="cbrange"]', 'change', (el) =>
+      commit('Combat Attack Range', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) c.attackRange = Math.max(24, Math.min(360, Math.round(Number(el.value) || 52)));
+      })
+    );
+    bindVal('[data-ins="cbcd"]', 'change', (el) =>
+      commit('Combat Attack Cooldown', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) c.attackCooldown = Math.max(0.15, Math.min(5, Number(el.value) || 0.4));
+      })
+    );
+    bindVal('[data-ins="cbkb"]', 'change', (el) =>
+      commit('Combat Knockback', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) c.knockback = Math.max(0, Math.min(400, Math.round(Number(el.value) || 0)));
+      })
+    );
+    bindVal('[data-ins="cbrespawn"]', 'change', (el) =>
+      commit('Combat Respawn Delay', (e) => {
+        const c = e.getComponent<CombatStatsComponent>('combat');
+        if (c) c.respawnDelay = Math.max(0, Math.min(120, Number(el.value) || 0));
+      })
+    );
+
+    this.root.querySelector('[data-ins-add="npcAgent"]')?.addEventListener('click', () => {
+      commit('Add NPC / AI Agent', (e) => {
+        const trComp = e.getComponent<TransformComponent>('transform');
+        const baseX = trComp?.x ?? 0;
+        const baseY = trComp?.y ?? 0;
+        e.addComponent(
+          createNpcAgent({
+            agentId: `npc_${e.id}`,
+            displayName: e.name || 'Wanderer NPC',
+            waypoints: [
+              { x: Math.round(baseX), y: Math.round(baseY), waitTime: 1.0 },
+              { x: Math.round(baseX + 128), y: Math.round(baseY), waitTime: 1.0 },
+            ],
+          })
+        );
+      });
+    });
+
+    bindVal('[data-ins="npcon"]', 'change', (el) =>
+      commit('Toggle NPC Enabled', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.enabled = (el as HTMLInputElement).checked;
+      })
+    );
+    bindVal('[data-ins="npcname"]', 'change', (el) =>
+      commit('NPC Display Name', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a && el.value.trim()) a.displayName = el.value.trim();
+      })
+    );
+    bindVal('[data-ins="npcrole"]', 'change', (el) =>
+      commit('NPC Role', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (!a) return;
+        const nextRole = el.value as NpcRole;
+        a.role = nextRole;
+        if (nextRole === 'enemy') {
+          a.accentColor = 0xf43f5e;
+          if (a.behavior === 'idle') a.behavior = 'patrol';
+        } else if (nextRole === 'quest_giver') {
+          a.accentColor = 0x38bdf8;
+        } else if (nextRole === 'merchant') {
+          a.accentColor = 0xfbbf24;
+        } else if (nextRole === 'guard') {
+          a.accentColor = 0xf59e0b;
+        } else {
+          a.accentColor = 0x34d399;
+        }
+      })
+    );
+    bindVal('[data-ins="npcbehav"]', 'change', (el) =>
+      commit('NPC Behavior', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.behavior = el.value as NpcBehaviorMode;
+      })
+    );
+    bindVal('[data-ins="npcspeed"]', 'change', (el) =>
+      commit('NPC Speed', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.moveSpeed = Math.max(20, Math.min(400, Number(el.value) || 96));
+      })
+    );
+    bindVal('[data-ins="npcroute"]', 'change', (el) =>
+      commit('NPC Route Mode', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.routeMode = el.value as NpcRouteMode;
+      })
+    );
+    bindVal('[data-ins="npcaggro"]', 'change', (el) =>
+      commit('NPC Aggro Radius', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.aggroRadius = Math.max(30, Math.min(520, Number(el.value) || 140));
+      })
+    );
+    bindVal('[data-ins="npcatk"]', 'change', (el) =>
+      commit('NPC Attack Radius', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.attackRadius = Math.max(20, Math.min(200, Number(el.value) || 40));
+      })
+    );
+    bindVal('[data-ins="npcintrad"]', 'change', (el) =>
+      commit('NPC Interact Radius', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.interactRadius = Math.max(30, Math.min(260, Number(el.value) || 96));
+      })
+    );
+    bindVal('[data-ins="npccol"]', 'change', (el) =>
+      commit('NPC Accent Color', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.accentColor = hexToNum(el.value);
+      })
+    );
+    bindVal('[data-ins="npcprompt"]', 'change', (el) =>
+      commit('NPC Dialogue Prompt', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.dialoguePrompt = el.value;
+      })
+    );
+    bindVal('[data-ins="btroot"]', 'change', (el) =>
+      commit('Behavior Tree Root Type', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.treeRootType = el.value as BehaviorTreeComposite;
+      })
+    );
+    bindVal('[data-ins="npcinteract"]', 'change', (el) =>
+      commit('NPC Interaction Trigger Action', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.onInteractAction = el.value as NpcInteractAction;
+      })
+    );
+    bindVal('[data-ins="npctarget"]', 'change', (el) =>
+      commit('NPC Trigger Target Entity', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.interactTargetEntityId = el.value ? Number(el.value) : null;
+      })
+    );
+    bindVal('[data-ins="npcitemid"]', 'change', (el) =>
+      commit('NPC Gift Item ID', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.interactItemId = el.value.trim();
+      })
+    );
+    bindVal('[data-ins="npcitemname"]', 'change', (el) =>
+      commit('NPC Gift Item Name', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.interactItemName = el.value;
+      })
+    );
+    bindVal('[data-ins="npconce"]', 'change', (el) =>
+      commit('Toggle NPC Interact Once', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.interactOnce = (el as HTMLInputElement).checked;
+      })
+    );
+
+    this.root.querySelector('[data-bt-reset]')?.addEventListener('click', () => {
+      commit('Reset Behavior Tree', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (a) a.behaviorTree = buildDefaultBehaviorTree(a.role, a.behavior);
+      });
+    });
+    this.root.querySelector('[data-bt-add]')?.addEventListener('click', () => {
+      commit('Add Behavior Tree Node', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        if (!a) return;
+        a.behaviorTree.push({
+          id: `bt_${Date.now()}_${a.behaviorTree.length}`,
+          label: 'Custom Branch',
+          enabled: true,
+          condition: 'player_in_aggro',
+          action: a.role === 'enemy' ? 'chase' : 'patrol',
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLInputElement>('[data-bt-on]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-bt-on'));
+      el.addEventListener('change', () => {
+        commit(`Toggle Behavior Node ${idx + 1}`, (e) => {
+          const n = e.getComponent<NpcAgentComponent>('npcAgent')?.behaviorTree[idx];
+          if (n) n.enabled = el.checked;
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLInputElement>('[data-bt-label]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-bt-label'));
+      el.addEventListener('change', () => {
+        commit(`Rename Behavior Node ${idx + 1}`, (e) => {
+          const n = e.getComponent<NpcAgentComponent>('npcAgent')?.behaviorTree[idx];
+          if (n && el.value.trim()) n.label = el.value.trim();
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLSelectElement>('[data-bt-cond]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-bt-cond'));
+      el.addEventListener('change', () => {
+        commit(`Behavior Node ${idx + 1} Condition`, (e) => {
+          const n = e.getComponent<NpcAgentComponent>('npcAgent')?.behaviorTree[idx];
+          if (n) n.condition = el.value as BehaviorTreeCondition;
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLSelectElement>('[data-bt-act]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-bt-act'));
+      el.addEventListener('change', () => {
+        commit(`Behavior Node ${idx + 1} Action`, (e) => {
+          const n = e.getComponent<NpcAgentComponent>('npcAgent')?.behaviorTree[idx];
+          if (n) n.action = el.value as BehaviorTreeAction;
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-bt-up]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-bt-up'));
+      btn.addEventListener('click', () => {
+        commit(`Move Behavior Node ${idx + 1} Up`, (e) => {
+          const tree = e.getComponent<NpcAgentComponent>('npcAgent')?.behaviorTree;
+          if (!tree || idx <= 0 || idx >= tree.length) return;
+          const [item] = tree.splice(idx, 1);
+          if (item) tree.splice(idx - 1, 0, item);
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-bt-dn]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-bt-dn'));
+      btn.addEventListener('click', () => {
+        commit(`Move Behavior Node ${idx + 1} Down`, (e) => {
+          const tree = e.getComponent<NpcAgentComponent>('npcAgent')?.behaviorTree;
+          if (!tree || idx < 0 || idx >= tree.length - 1) return;
+          const [item] = tree.splice(idx, 1);
+          if (item) tree.splice(idx + 1, 0, item);
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-bt-del]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-bt-del'));
+      btn.addEventListener('click', () => {
+        commit(`Delete Behavior Node ${idx + 1}`, (e) => {
+          const tree = e.getComponent<NpcAgentComponent>('npcAgent')?.behaviorTree;
+          if (tree) tree.splice(idx, 1);
+        });
+      });
+    });
+
+    this.root.querySelector('[data-npc-add-wp]')?.addEventListener('click', () => {
+      commit('Add Patrol Waypoint', (e) => {
+        const a = e.getComponent<NpcAgentComponent>('npcAgent');
+        const t = e.getComponent<TransformComponent>('transform');
+        if (!a) return;
+        const last = a.waypoints[a.waypoints.length - 1];
+        const gs = Math.max(16, this.store.getGridSize());
+        const rx = last ? last.x + gs * 2 : (t?.x ?? 0) + gs * 2;
+        const ry = last ? last.y : t?.y ?? 0;
+        const isIsoMode = this.store.services.world.getProjectionMode() === 'isometric';
+        const nx = isIsoMode ? Math.round(rx * 4) / 4 : Math.round(rx / gs) * gs;
+        const ny = isIsoMode ? Math.round(ry * 4) / 4 : Math.round(ry / gs) * gs;
+        a.waypoints.push({ x: nx, y: ny, waitTime: 1.0 });
+        if (a.behavior === 'idle') a.behavior = 'patrol';
+      });
+    });
+
+    this.root.querySelectorAll<HTMLInputElement>('[data-wp-x]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-wp-x'));
+      el.addEventListener('change', () => {
+        commit(`Edit Waypoint ${idx + 1} X`, (e) => {
+          const wp = e.getComponent<NpcAgentComponent>('npcAgent')?.waypoints[idx];
+          if (wp) wp.x = Number(el.value) || 0;
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLInputElement>('[data-wp-y]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-wp-y'));
+      el.addEventListener('change', () => {
+        commit(`Edit Waypoint ${idx + 1} Y`, (e) => {
+          const wp = e.getComponent<NpcAgentComponent>('npcAgent')?.waypoints[idx];
+          if (wp) wp.y = Number(el.value) || 0;
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLInputElement>('[data-wp-wait]').forEach((el) => {
+      const idx = Number(el.getAttribute('data-wp-wait'));
+      el.addEventListener('change', () => {
+        commit(`Edit Waypoint ${idx + 1} Wait`, (e) => {
+          const wp = e.getComponent<NpcAgentComponent>('npcAgent')?.waypoints[idx];
+          if (wp) wp.waitTime = Math.max(0, Math.min(15, Number(el.value) || 0));
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-wp-snap]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-wp-snap'));
+      btn.addEventListener('click', () => {
+        commit(`Snap Waypoint ${idx + 1}`, (e) => {
+          const wp = e.getComponent<NpcAgentComponent>('npcAgent')?.waypoints[idx];
+          if (!wp) return;
+          const isIsoMode = this.store.services.world.getProjectionMode() === 'isometric';
+          const gs = Math.max(16, this.store.getGridSize());
+          wp.x = isIsoMode ? Math.round(wp.x * 4) / 4 : Math.round(wp.x / gs) * gs;
+          wp.y = isIsoMode ? Math.round(wp.y * 4) / 4 : Math.round(wp.y / gs) * gs;
+        });
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-wp-del]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-wp-del'));
+      btn.addEventListener('click', () => {
+        commit(`Delete Waypoint ${idx + 1}`, (e) => {
+          const a = e.getComponent<NpcAgentComponent>('npcAgent');
+          if (a) a.waypoints.splice(idx, 1);
+        });
+      });
+    });
+
+    if (this.root) {
+      this.dialogueTreeEditor.bindEvents(this.root, entity, commit, () => this.render());
+    }
 
     this.root.querySelectorAll('[data-ins-rem]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1974,7 +2698,9 @@ export class Inspector {
           | 'collider'
           | 'triggerVolume'
           | 'door'
-          | 'itemPickup';
+          | 'itemPickup'
+          | 'npcAgent'
+          | 'combat';
         commit(`Remove ${comp}`, (e) => e.removeComponent(comp));
       });
     });

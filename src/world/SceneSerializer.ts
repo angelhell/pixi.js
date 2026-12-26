@@ -8,14 +8,20 @@ import { RenderLayerId } from '../rendering/RenderLayers';
 import { QuestLogState } from '../runtime/QuestSystem';
 import {
   AnimationComponent,
+  BehaviorTreeComposite,
+  cloneDialogueTree,
   ColliderComponent,
+  CombatFaction,
+  CombatStatsComponent,
   createCollider,
+  createCombat,
   createDepth,
   createDoor,
   createInteraction,
   createItemPickup,
   createLightEmitter,
   createMovement,
+  createNpcAgent,
   createParticleEmitter,
   createSprite,
   createTransform,
@@ -29,6 +35,15 @@ import {
   ItemPickupComponent,
   LightEmitterComponent,
   MovementComponent,
+  NpcAgentComponent,
+  NpcBehaviorMode,
+  NpcBehaviorNode,
+  NpcDialogueLine,
+  NpcDialogueTree,
+  NpcInteractAction,
+  NpcRole,
+  NpcRouteMode,
+  NpcWaypoint,
   ParticleEmitterComponent,
   ParticleEmitterPreset,
   SpriteComponent,
@@ -183,6 +198,8 @@ export interface SerializedItemPickup {
   radius: number;
   autoPickup: boolean;
   collected?: boolean;
+  healAmount?: number;
+  attackBonus?: number;
 }
 
 export interface SerializedInventoryItem {
@@ -193,11 +210,50 @@ export interface SerializedInventoryItem {
   quantity: number;
   description: string;
   color: number;
+  healAmount?: number;
+  attackBonus?: number;
 }
 
 export interface SerializedInventoryState {
   items: SerializedInventoryItem[];
   equipped: Record<InventoryEquipSlot, string | null>;
+}
+
+export interface SerializedCombatStats {
+  enabled: boolean;
+  faction: CombatFaction;
+  maxHp: number;
+  hp: number;
+  attackDamage: number;
+  attackRange: number;
+  attackCooldown: number;
+  knockback: number;
+  respawnDelay: number;
+}
+
+export interface SerializedNpcAgent {
+  agentId: string;
+  displayName: string;
+  role: NpcRole;
+  behavior: NpcBehaviorMode;
+  enabled: boolean;
+  moveSpeed: number;
+  aggroRadius: number;
+  attackRadius: number;
+  interactRadius: number;
+  routeMode: NpcRouteMode;
+  waypoints: NpcWaypoint[];
+  treeRootType?: BehaviorTreeComposite;
+  behaviorTree?: NpcBehaviorNode[];
+  dialoguePrompt: string;
+  dialogueLines: NpcDialogueLine[];
+  dialogueTree?: NpcDialogueTree;
+  onInteractAction: NpcInteractAction;
+  interactTargetEntityId?: number | null;
+  interactItemId?: string;
+  interactItemName?: string;
+  interactOnce?: boolean;
+  accentColor: number;
 }
 
 export interface SerializedEntity {
@@ -218,6 +274,8 @@ export interface SerializedEntity {
   triggerVolume?: SerializedTriggerVolume;
   door?: SerializedDoor;
   itemPickup?: SerializedItemPickup;
+  npcAgent?: SerializedNpcAgent;
+  combat?: SerializedCombatStats;
   movement?: SerializedMovement;
   interaction?: SerializedInteraction;
   animation?: SerializedAnimation;
@@ -336,6 +394,8 @@ export function serializeEntity(entity: Entity): SerializedEntity {
   const trigger = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
   const door = entity.getComponent<DoorComponent>('door');
   const pickup = entity.getComponent<ItemPickupComponent>('itemPickup');
+  const npc = entity.getComponent<NpcAgentComponent>('npcAgent');
+  const combat = entity.getComponent<CombatStatsComponent>('combat');
   const move = entity.getComponent<MovementComponent>('movement');
   const interact = entity.getComponent<InteractionComponent>('interaction');
   const anim = entity.getComponent<AnimationComponent>('animation');
@@ -493,6 +553,53 @@ export function serializeEntity(entity: Entity): SerializedEntity {
           radius: pickup.radius,
           autoPickup: pickup.autoPickup,
           collected: pickup.collected,
+          healAmount: pickup.healAmount,
+          attackBonus: pickup.attackBonus,
+        }
+      : undefined,
+    npcAgent: npc
+      ? {
+          agentId: npc.agentId,
+          displayName: npc.displayName,
+          role: npc.role,
+          behavior: npc.behavior,
+          enabled: npc.enabled,
+          moveSpeed: npc.moveSpeed,
+          aggroRadius: npc.aggroRadius,
+          attackRadius: npc.attackRadius,
+          interactRadius: npc.interactRadius,
+          routeMode: npc.routeMode,
+          waypoints: npc.waypoints.map((w) => ({ x: w.x, y: w.y, waitTime: w.waitTime })),
+          treeRootType: npc.treeRootType,
+          behaviorTree: npc.behaviorTree.map((n) => ({
+            id: n.id,
+            label: n.label,
+            enabled: n.enabled,
+            condition: n.condition,
+            action: n.action,
+          })),
+          dialoguePrompt: npc.dialoguePrompt,
+          dialogueLines: npc.dialogueLines.map((d) => ({ id: d.id, speaker: d.speaker, text: d.text })),
+          dialogueTree: cloneDialogueTree(npc.dialogueTree),
+          onInteractAction: npc.onInteractAction,
+          interactTargetEntityId: npc.interactTargetEntityId,
+          interactItemId: npc.interactItemId,
+          interactItemName: npc.interactItemName,
+          interactOnce: npc.interactOnce,
+          accentColor: npc.accentColor,
+        }
+      : undefined,
+    combat: combat
+      ? {
+          enabled: combat.enabled,
+          faction: combat.faction,
+          maxHp: combat.maxHp,
+          hp: combat.hp,
+          attackDamage: combat.attackDamage,
+          attackRange: combat.attackRange,
+          attackCooldown: combat.attackCooldown,
+          knockback: combat.knockback,
+          respawnDelay: combat.respawnDelay,
         }
       : undefined,
     movement: move
@@ -589,6 +696,17 @@ export function hydrateEntity(
   }
   if (data.itemPickup) {
     entity.addComponent(createItemPickup(data.itemPickup));
+  }
+  if (data.npcAgent) {
+    entity.addComponent(
+      createNpcAgent({
+        ...data.npcAgent,
+        agentId: `${data.npcAgent.agentId}_${entity.id}`,
+      })
+    );
+  }
+  if (data.combat) {
+    entity.addComponent(createCombat(data.combat));
   }
   if (data.movement) {
     entity.addComponent(createMovement(data.movement));

@@ -10,7 +10,9 @@ export type ComponentType =
   | 'particleEmitter'
   | 'triggerVolume'
   | 'door'
-  | 'itemPickup';
+  | 'itemPickup'
+  | 'npcAgent'
+  | 'combat';
 
 export interface BaseComponent {
   readonly type: ComponentType;

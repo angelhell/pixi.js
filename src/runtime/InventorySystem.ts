@@ -252,6 +252,8 @@ export class InventorySystem {
       quantity: pickup.quantity,
       description: pickup.description,
       color: pickup.color,
+      healAmount: pickup.healAmount,
+      attackBonus: pickup.attackBonus,
     });
 
     if (tr && this.particles) {
