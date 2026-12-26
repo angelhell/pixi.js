@@ -10,6 +10,7 @@ import {
 import { Entity } from '../entities/Entity';
 import { serializeEntity, SerializedEntity } from '../world/SceneSerializer';
 import { EditorStore, EditorTool, ViewportDisplayMode } from './EditorStore';
+import { AlignmentGuide, resolveSnappedPosition } from './GizmoSnap';
 
 type GizmoHandle =
   | 'none'
@@ -23,7 +24,8 @@ type GizmoHandle =
   | 'emitter-dir'
   | 'emitter-offset'
   | 'trigger-size'
-  | 'trigger-offset';
+  | 'trigger-offset'
+  | 'portal-target';
 
 export class Viewport {
   private root: HTMLElement | null = null;
@@ -46,6 +48,16 @@ export class Viewport {
   private tilePainting = false;
   private cursorWorld = { x: 0, y: 0 };
   private hoveredHandle: GizmoHandle = 'none';
+  private activeGuides: AlignmentGuide[] = [];
+  private lastSnapState: {
+    x: number;
+    y: number;
+    z: number;
+    gridX: boolean;
+    gridY: boolean;
+    mode: 'entity' | 'portal' | 'trigger';
+  } | null = null;
+  private lastSelectedId: number | null = null;
 
   constructor(private readonly store: EditorStore) {}
 
@@ -102,7 +114,15 @@ export class Viewport {
     }
 
     this.bindEvents();
-    this.unsubStore = this.store.subscribe(() => this.syncTopBarState());
+    this.unsubStore = this.store.subscribe(() => {
+      const selId = this.store.getSelectedEntityId();
+      if (selId !== this.lastSelectedId) {
+        this.lastSelectedId = selId;
+        this.activeGuides = [];
+        this.lastSnapState = null;
+      }
+      this.syncTopBarState();
+    });
     this.store.playController.subscribe(() => this.syncTopBarState());
     document.addEventListener('click', this.closeContextMenuOnDocClick);
     this.syncTopBarState();
@@ -160,6 +180,7 @@ export class Viewport {
            <button class="pf-dropdown-item" data-vpctx="add-light"><span>Point Lantern Light</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-emitter"><span>Particle FX Emitter</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-trigger"><span>Trigger Volume</span></button>
+           <button class="pf-dropdown-item" data-vpctx="add-portal"><span>Portal Teleporter</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-door"><span>Interactive Door</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-shrine"><span>Interactive Shrine</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-pillar"><span>Stone Pillar</span></button>
@@ -250,6 +271,9 @@ export class Viewport {
         break;
       case 'add-trigger':
         this.store.createEntityFromTemplate('trigger', worldPt.x, worldPt.y);
+        break;
+      case 'add-portal':
+        this.store.createEntityFromTemplate('portal', worldPt.x, worldPt.y);
         break;
       case 'add-door':
         this.store.createEntityFromTemplate('door', worldPt.x, worldPt.y);
@@ -472,23 +496,56 @@ export class Viewport {
         const initTr = this.dragInitialEntity.transform;
         if (!ent || !tr || !initTr) return;
 
-        const snapVal = (v: number): number => {
-          if (!this.store.isSnapEnabled()) return Math.round(v * 100) / 100;
-          if (world.getProjectionMode() === 'isometric') return Math.round(v * 4) / 4;
-          const gs = this.store.getGridSize();
-          return Math.round(v / gs) * gs;
-        };
-
         const dx = worldPt.x - this.dragStartWorld.x;
         const dy = worldPt.y - this.dragStartWorld.y;
+        const projMode = world.getProjectionMode();
+        const gridSize = this.store.getGridSize();
+        const snapOn = this.store.isSnapEnabled();
+        const guidesOn = this.store.isAlignGuidesEnabled();
+        const bypass = ev.altKey;
+        const parentEnt = ent.parentId !== null ? this.store.services.entities.getEntity(ent.parentId) : undefined;
+        const parentWt = parentEnt
+          ? this.store.services.entities.getWorldTransform(parentEnt)
+          : { x: 0, y: 0, z: 0 };
+        const ownTrg = ent.getComponent<TriggerVolumeComponent>('triggerVolume');
+        const linkedId = ownTrg?.targetEntityId ?? null;
 
-        if (this.gizmoDragging === 'move-xy') {
-          tr.x = snapVal(initTr.x + dx);
-          tr.y = snapVal(initTr.y + dy);
-        } else if (this.gizmoDragging === 'move-x') {
-          tr.x = snapVal(initTr.x + dx);
-        } else if (this.gizmoDragging === 'move-y') {
-          tr.y = snapVal(initTr.y + dy);
+        this.activeGuides = [];
+        this.lastSnapState = null;
+
+        if (this.gizmoDragging === 'move-xy' || this.gizmoDragging === 'move-x' || this.gizmoDragging === 'move-y') {
+          const lockX = this.gizmoDragging === 'move-y';
+          const lockY = this.gizmoDragging === 'move-x';
+          const rawWorldX = parentWt.x + (lockX ? tr.x : initTr.x + dx);
+          const rawWorldY = parentWt.y + (lockY ? tr.y : initTr.y + dy);
+          const candidates = this.store.getSnapCandidatesForEntity(ent.id, linkedId);
+          const res = resolveSnappedPosition({
+            rawX: rawWorldX,
+            rawY: rawWorldY,
+            projectionMode: projMode,
+            gridSize,
+            snapEnabled: snapOn,
+            alignGuidesEnabled: guidesOn,
+            bypass,
+            lockX,
+            lockY,
+            zoom: world.camera.zoom,
+            candidates,
+            linkedTargetId: linkedId,
+          });
+          if (!lockX) tr.x = Math.round((res.x - parentWt.x) * 100) / 100;
+          if (!lockY) tr.y = Math.round((res.y - parentWt.y) * 100) / 100;
+          this.activeGuides = res.guides;
+          if (res.snappedToGridX || res.snappedToGridY || res.guides.length > 0) {
+            this.lastSnapState = {
+              x: res.x,
+              y: res.y,
+              z: parentWt.z + tr.z,
+              gridX: res.snappedToGridX,
+              gridY: res.snappedToGridY,
+              mode: 'entity',
+            };
+          }
         } else if (this.gizmoDragging === 'rotate') {
           const wt = this.store.services.entities.getWorldTransform(ent);
           const piv = world.coordinates.worldToScreen(wt.x, wt.y, world.camera, wt.z);
@@ -562,8 +619,65 @@ export class Viewport {
             const z = Math.max(0.1, world.camera.zoom);
             const dxScreen = (sx - this.dragStartScreen.x) / z;
             const dyScreen = (sy - this.dragStartScreen.y) / z;
-            trg.offsetX = Math.max(-320, Math.min(320, Math.round(initTrg.offsetX + dxScreen)));
-            trg.offsetY = Math.max(-320, Math.min(320, Math.round(initTrg.offsetY + dyScreen)));
+            const wt = this.store.services.entities.getWorldTransform(ent);
+            const rawWorldX = wt.x + initTrg.offsetX + dxScreen;
+            const rawWorldY = wt.y + initTrg.offsetY + dyScreen;
+            const candidates = this.store.getSnapCandidatesForEntity(ent.id, trg.targetEntityId);
+            const res = resolveSnappedPosition({
+              rawX: rawWorldX,
+              rawY: rawWorldY,
+              projectionMode: projMode,
+              gridSize: Math.max(8, Math.round(gridSize * 0.5)),
+              snapEnabled: snapOn,
+              alignGuidesEnabled: guidesOn,
+              bypass,
+              zoom: world.camera.zoom,
+              candidates,
+              linkedTargetId: trg.targetEntityId,
+            });
+            trg.offsetX = Math.max(-320, Math.min(320, Math.round(res.x - wt.x)));
+            trg.offsetY = Math.max(-320, Math.min(320, Math.round(res.y - wt.y)));
+            this.activeGuides = res.guides;
+            if (res.snappedToGridX || res.snappedToGridY || res.guides.length > 0) {
+              this.lastSnapState = {
+                x: wt.x + trg.offsetX,
+                y: wt.y + trg.offsetY,
+                z: wt.z,
+                gridX: res.snappedToGridX,
+                gridY: res.snappedToGridY,
+                mode: 'trigger',
+              };
+            }
+          }
+        } else if (this.gizmoDragging === 'portal-target') {
+          const trg = ent.getComponent<TriggerVolumeComponent>('triggerVolume');
+          if (trg) {
+            const candidates = this.store.getSnapCandidatesForEntity(ent.id, trg.targetEntityId);
+            const res = resolveSnappedPosition({
+              rawX: worldPt.x,
+              rawY: worldPt.y,
+              projectionMode: projMode,
+              gridSize,
+              snapEnabled: snapOn,
+              alignGuidesEnabled: guidesOn,
+              bypass,
+              zoom: world.camera.zoom,
+              candidates,
+              linkedTargetId: trg.targetEntityId,
+            });
+            trg.portalTargetX = res.x;
+            trg.portalTargetY = res.y;
+            this.activeGuides = res.guides;
+            if (res.snappedToGridX || res.snappedToGridY || res.guides.length > 0) {
+              this.lastSnapState = {
+                x: res.x,
+                y: res.y,
+                z: 0,
+                gridX: res.snappedToGridX,
+                gridY: res.snappedToGridY,
+                mode: 'portal',
+              };
+            }
           }
         }
         this.store.services.renderSync.sync();
@@ -674,6 +788,27 @@ export class Viewport {
             }
           });
         }
+      } else if (this.gizmoDragging === 'portal-target' && this.dragInitialEntity) {
+        const ent = this.store.getSelectedEntity();
+        const trg = ent?.getComponent<TriggerVolumeComponent>('triggerVolume');
+        const initTrg = this.dragInitialEntity.triggerVolume;
+        if (
+          ent &&
+          trg &&
+          initTrg &&
+          (trg.portalTargetX !== initTrg.portalTargetX || trg.portalTargetY !== initTrg.portalTargetY)
+        ) {
+          const finalX = trg.portalTargetX;
+          const finalY = trg.portalTargetY;
+          const before = this.dragInitialEntity;
+          this.store.commitEntitySnapshotChange(ent.id, `Move ${ent.name} Portal Destination`, before, (target) => {
+            const tv = target.getComponent<TriggerVolumeComponent>('triggerVolume');
+            if (tv) {
+              tv.portalTargetX = finalX;
+              tv.portalTargetY = finalY;
+            }
+          });
+        }
       } else if (this.gizmoDragging !== 'none' && this.dragInitialEntity) {
         const ent = this.store.getSelectedEntity();
         const tr = ent?.getComponent<TransformComponent>('transform');
@@ -718,6 +853,8 @@ export class Viewport {
       this.tilePainting = false;
       this.gizmoDragging = 'none';
       this.dragInitialEntity = null;
+      this.activeGuides = [];
+      this.lastSnapState = null;
     };
 
     overlay.addEventListener('pointerup', (ev) => finishDrag(ev));
@@ -836,6 +973,12 @@ export class Viewport {
 
     const trg = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
     if (trg && trg.enabled) {
+      if (trg.action === 'teleport' && !trg.portalUseEntityTarget) {
+        const dp = world.coordinates.worldToScreen(trg.portalTargetX, trg.portalTargetY, world.camera, 0);
+        if (Math.hypot(sx - dp.x, sy - dp.y) <= 13) {
+          return 'portal-target';
+        }
+      }
       const tp = world.coordinates.worldToScreen(wt.x + trg.offsetX, wt.y + trg.offsetY, world.camera, wt.z);
       const z = world.camera.zoom;
       const hx = trg.shape === 'circle' ? tp.x + trg.radius * z : tp.x + trg.width * 0.5 * z;
@@ -912,6 +1055,9 @@ export class Viewport {
     if (selected) {
       this.drawSelectionAndGizmo(ctx, selected);
     }
+    if (this.activeGuides.length > 0 || this.lastSnapState) {
+      this.drawAlignmentGuides(ctx, w, h);
+    }
   }
 
   private drawTriggerVolumes(ctx: CanvasRenderingContext2D, selectedId: number | null): void {
@@ -953,6 +1099,21 @@ export class Viewport {
       }
       ctx.setLineDash([]);
 
+      // Inner swirl ring for portal triggers
+      if (trg.action === 'teleport') {
+        const innerR =
+          trg.shape === 'circle'
+            ? Math.max(6, trg.radius * z * 0.62)
+            : Math.max(6, Math.min(trg.width, trg.height) * z * 0.3);
+        ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isSelected ? 0.8 : 0.42})`;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, innerR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
       // Draw tether from pivot to trigger center when offset is non-zero
       if (Math.abs(trg.offsetX) > 2 || Math.abs(trg.offsetY) > 2) {
         ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.45)`;
@@ -965,8 +1126,86 @@ export class Viewport {
         ctx.setLineDash([]);
       }
 
-      // Draw dashed link arrow to targetEntityId
-      if (trg.targetEntityId !== null) {
+      // Draw portal destination arc & beacon OR standard entity link arrow
+      if (trg.action === 'teleport') {
+        let destW: { x: number; y: number } | null = null;
+        if (trg.portalUseEntityTarget) {
+          if (trg.targetEntityId !== null) {
+            const target = this.store.services.entities.getEntity(trg.targetEntityId);
+            if (target && target.hasComponent('transform')) {
+              const tWt = this.store.services.entities.getWorldTransform(target);
+              destW = { x: tWt.x + trg.portalOffsetX, y: tWt.y + trg.portalOffsetY };
+            }
+          }
+        } else {
+          destW = { x: trg.portalTargetX, y: trg.portalTargetY };
+        }
+
+        if (destW) {
+          const dp = world.coordinates.worldToScreen(destW.x, destW.y, cam, 0);
+          const linkColor = isSelected ? '#c084fc' : `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.55)`;
+          const midX = (center.x + dp.x) * 0.5;
+          const midY = (center.y + dp.y) * 0.5 - Math.min(72, Math.hypot(dp.x - center.x, dp.y - center.y) * 0.18);
+
+          ctx.strokeStyle = linkColor;
+          ctx.lineWidth = isSelected ? 2 : 1.25;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(center.x, center.y);
+          ctx.quadraticCurveTo(midX, midY, dp.x, dp.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Arrowhead pointing along curve tangent at destination
+          const angle = Math.atan2(dp.y - midY, dp.x - midX);
+          const headLen = isSelected ? 9 : 7;
+          ctx.fillStyle = linkColor;
+          ctx.beginPath();
+          ctx.moveTo(dp.x, dp.y);
+          ctx.lineTo(dp.x - Math.cos(angle - 0.42) * headLen, dp.y - Math.sin(angle - 0.42) * headLen);
+          ctx.lineTo(dp.x - Math.cos(angle + 0.42) * headLen, dp.y - Math.sin(angle + 0.42) * headLen);
+          ctx.closePath();
+          ctx.fill();
+
+          // Arrival beacon ring + draggable handle for coordinate portals
+          const isHot = this.hoveredHandle === 'portal-target' || this.gizmoDragging === 'portal-target';
+          ctx.strokeStyle = isHot ? '#f3e8ff' : linkColor;
+          ctx.lineWidth = isSelected ? 1.6 : 1.1;
+          ctx.beginPath();
+          ctx.arc(dp.x, dp.y, isSelected ? 10 : 7, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (!trg.portalUseEntityTarget && isSelected && !ent.locked) {
+            ctx.fillStyle = isHot ? '#f3e8ff' : '#a855f7';
+            ctx.beginPath();
+            ctx.arc(dp.x, dp.y, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#0d0f13';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            if (isHot) {
+              const snapTag =
+                this.gizmoDragging === 'portal-target' && this.activeGuides.length > 0
+                  ? ' ALIGN'
+                  : this.gizmoDragging === 'portal-target' &&
+                    (this.lastSnapState?.gridX || this.lastSnapState?.gridY)
+                  ? ' SNAP'
+                  : '';
+              const label = `DST:${Math.round(destW.x)},${Math.round(destW.y)}${snapTag}`;
+              ctx.font = '10px JetBrains Mono, monospace';
+              const tw = ctx.measureText(label).width;
+              ctx.fillStyle = 'rgba(13, 15, 19, 0.92)';
+              ctx.fillRect(dp.x + 12, dp.y - 10, tw + 10, 16);
+              ctx.strokeStyle = snapTag === ' ALIGN' ? 'rgba(34, 211, 238, 0.7)' : 'rgba(192, 132, 252, 0.55)';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(dp.x + 12, dp.y - 10, tw + 10, 16);
+              ctx.fillStyle = snapTag === ' ALIGN' ? '#67e8f9' : '#e9d5ff';
+              ctx.fillText(label, dp.x + 17, dp.y + 2);
+            }
+          }
+        }
+      } else if (trg.targetEntityId !== null) {
         const target = this.store.services.entities.getEntity(trg.targetEntityId);
         if (target && target.hasComponent('transform')) {
           const tWt = this.store.services.entities.getWorldTransform(target);
@@ -999,7 +1238,11 @@ export class Viewport {
 
       // Tiny mode tag label inside top edge of volume
       const modeTag =
-        trg.mode === 'stay'
+        trg.action === 'teleport'
+          ? trg.mode === 'interact'
+            ? '[E] PORTAL'
+            : 'PORTAL'
+          : trg.mode === 'stay'
           ? 'PLATE'
           : trg.mode === 'interact'
           ? '[E]'
@@ -1113,6 +1356,155 @@ export class Viewport {
       }
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  private drawAlignmentGuides(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    const world = this.store.services.world;
+    const cam = world.camera;
+    const isIso = world.getProjectionMode() === 'isometric';
+
+    ctx.save();
+    ctx.font = 'bold 10px JetBrains Mono, monospace';
+
+    // Draw subtle grid-snap crosshair ring when snapped to grid
+    if (this.lastSnapState) {
+      const sp = world.coordinates.worldToScreen(
+        this.lastSnapState.x,
+        this.lastSnapState.y,
+        cam,
+        this.lastSnapState.z
+      );
+      const isPortal = this.lastSnapState.mode === 'portal';
+      const ringColor = this.activeGuides.length > 0
+        ? '#22d3ee'
+        : isPortal
+        ? '#c084fc'
+        : '#38bdf8';
+
+      if (this.lastSnapState.gridX || this.lastSnapState.gridY) {
+        ctx.strokeStyle = ringColor;
+        ctx.globalAlpha = 0.65;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sp.x - 10, sp.y);
+        ctx.lineTo(sp.x + 10, sp.y);
+        ctx.moveTo(sp.x, sp.y - 10);
+        ctx.lineTo(sp.x, sp.y + 10);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      if (
+        this.activeGuides.length === 0 &&
+        this.lastSnapState.mode !== 'portal' &&
+        (this.lastSnapState.gridX || this.lastSnapState.gridY)
+      ) {
+        const badge = `SNAP ${Math.round(this.lastSnapState.x * 100) / 100},${Math.round(this.lastSnapState.y * 100) / 100}`;
+        const bw = ctx.measureText(badge).width + 10;
+        const bx = sp.x + 14;
+        const by = sp.y + 14;
+        ctx.fillStyle = 'rgba(13, 15, 19, 0.9)';
+        ctx.fillRect(bx, by, bw, 16);
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx, by, bw, 16);
+        ctx.fillStyle = ringColor;
+        ctx.fillText(badge, bx + 5, by + 11.5);
+      }
+    }
+
+    // Draw smart alignment guide lines & anchor markers
+    for (let i = 0; i < this.activeGuides.length; i++) {
+      const g = this.activeGuides[i];
+      if (!g) continue;
+      const strokeColor =
+        g.category === 'portal' || g.isLinked
+          ? '#c084fc'
+          : g.category === 'door' || g.category === 'structure'
+          ? '#fbbf24'
+          : '#22d3ee';
+
+      const targetScreen = world.coordinates.worldToScreen(g.targetX, g.targetY, cam, 0);
+      const sourceScreen =
+        g.axis === 'x'
+          ? world.coordinates.worldToScreen(g.value, g.sourceValue, cam, this.lastSnapState?.z ?? 0)
+          : world.coordinates.worldToScreen(g.sourceValue, g.value, cam, this.lastSnapState?.z ?? 0);
+
+      // Extended guide line across viewport (or ISO axis line)
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.25;
+      ctx.globalAlpha = 0.85;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      if (isIso) {
+        if (g.axis === 'x') {
+          const a = world.coordinates.worldToScreen(g.value, g.sourceValue - 6, cam, 0);
+          const b = world.coordinates.worldToScreen(g.value, g.sourceValue + 6, cam, 0);
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        } else {
+          const a = world.coordinates.worldToScreen(g.sourceValue - 6, g.value, cam, 0);
+          const b = world.coordinates.worldToScreen(g.sourceValue + 6, g.value, cam, 0);
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        }
+      } else if (g.axis === 'x') {
+        ctx.moveTo(sourceScreen.x, 0);
+        ctx.lineTo(sourceScreen.x, viewH);
+      } else {
+        ctx.moveTo(0, sourceScreen.y);
+        ctx.lineTo(viewW, sourceScreen.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Solid highlight segment between source and target entity
+      ctx.lineWidth = 1.8;
+      ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.moveTo(sourceScreen.x, sourceScreen.y);
+      ctx.lineTo(targetScreen.x, targetScreen.y);
+      ctx.stroke();
+
+      // Diamond anchor marker at aligned target
+      ctx.save();
+      ctx.translate(targetScreen.x, targetScreen.y);
+      ctx.rotate(Math.PI * 0.25);
+      ctx.fillStyle = strokeColor;
+      ctx.fillRect(-4, -4, 8, 8);
+      ctx.strokeStyle = '#0d0f13';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-4, -4, 8, 8);
+      ctx.restore();
+
+      // Compact rectangular readout badge near midpoint/source
+      const axisTag = g.axis.toUpperCase();
+      const valStr = isIso ? g.value.toFixed(2) : String(Math.round(g.value));
+      const label = `ALIGN ${axisTag}:${valStr} · ${g.targetName}`;
+      const lw = ctx.measureText(label).width + 10;
+      const lx =
+        g.axis === 'x'
+          ? Math.min(viewW - lw - 8, Math.max(8, sourceScreen.x + 12))
+          : Math.min(viewW - lw - 8, Math.max(8, (sourceScreen.x + targetScreen.x) * 0.5 - lw * 0.5));
+      const ly =
+        g.axis === 'x'
+          ? Math.min(viewH - 28, Math.max(10, (sourceScreen.y + targetScreen.y) * 0.5 - 8 + i * 20))
+          : Math.min(viewH - 28, Math.max(10, sourceScreen.y - 22 - i * 18));
+
+      ctx.fillStyle = 'rgba(13, 15, 19, 0.92)';
+      ctx.fillRect(lx, ly, lw, 17);
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx, ly, lw, 17);
+      ctx.fillStyle = strokeColor;
+      ctx.fillText(label, lx + 5, ly + 12);
+      ctx.globalAlpha = 1;
+    }
+
     ctx.restore();
   }
 

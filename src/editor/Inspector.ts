@@ -6,6 +6,7 @@ import {
   createCollider,
   createDepth,
   createDoor,
+  createItemPickup,
   createLightEmitter,
   createParticleEmitter,
   createSprite,
@@ -13,6 +14,8 @@ import {
   DepthComponent,
   DoorAnimationStyle,
   DoorComponent,
+  InventoryItemCategory,
+  ItemPickupComponent,
   LightEmitterComponent,
   PARTICLE_EMITTER_PRESETS,
   ParticleEmitterComponent,
@@ -27,6 +30,7 @@ import { Entity } from '../entities/Entity';
 import { ColorGradePreset } from '../rendering/Filters/ColorGradingFilter';
 import { serializeEntity, SerializedScene } from '../world/SceneSerializer';
 import { EditorStore } from './EditorStore';
+import { findNearestAlignTargets } from './GizmoSnap';
 
 const RENDER_LAYERS: RenderLayerId[] = [
   'ground',
@@ -48,6 +52,7 @@ const COLLISION_LAYERS: CollisionLayerName[] = [
 export class Inspector {
   private root: HTMLElement | null = null;
   private unsub: (() => void) | null = null;
+  private lastRenderedEntityId: number | null = null;
 
   constructor(private readonly store: EditorStore) {}
 
@@ -68,9 +73,15 @@ export class Inspector {
     const entity = this.store.getSelectedEntity();
 
     if (!entity) {
+      this.lastRenderedEntityId = null;
       this.renderSceneInspector();
       return;
     }
+
+    const prevBody = this.root.querySelector<HTMLElement>('.pf-panel-body');
+    const savedScrollTop =
+      this.lastRenderedEntityId === entity.id && prevBody ? prevBody.scrollTop : 0;
+    this.lastRenderedEntityId = entity.id;
 
     const tr = entity.getComponent<TransformComponent>('transform');
     const spr = entity.getComponent<SpriteComponent>('sprite');
@@ -80,6 +91,7 @@ export class Inspector {
     const emitter = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
     const trigger = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
     const door = entity.getComponent<DoorComponent>('door');
+    const pickup = entity.getComponent<ItemPickupComponent>('itemPickup');
     const anim = entity.getComponent<AnimationComponent>('animation');
 
     const textureKeys = this.store.services.renderer.textures.listIds();
@@ -92,6 +104,29 @@ export class Inspector {
     const candidateTargets = allEntities
       .filter((t) => t.id !== entity.id)
       .sort((a, b) => Number(b.hasComponent('door')) - Number(a.hasComponent('door')) || a.name.localeCompare(b.name));
+
+    const snapEnabled = this.store.isSnapEnabled();
+    const guidesEnabled = this.store.isAlignGuidesEnabled();
+    const gridSize = this.store.getGridSize();
+    const isIso = this.store.services.world.getProjectionMode() === 'isometric';
+    const isInteractive = Boolean(door || trigger);
+    const snapCandidates = tr ? this.store.getSnapCandidatesForEntity(entity.id, trigger?.targetEntityId ?? null) : [];
+    const entityWt = tr ? this.store.services.entities.getWorldTransform(entity) : { x: 0, y: 0, z: 0 };
+    const alignSuggestions = tr
+      ? findNearestAlignTargets(
+          { id: entity.id, x: entityWt.x, y: entityWt.y },
+          snapCandidates,
+          trigger?.targetEntityId ?? null
+        )
+      : { bestX: null, bestY: null };
+    const portalAlignSuggestions =
+      trigger && trigger.action === 'teleport' && !trigger.portalUseEntityTarget
+        ? findNearestAlignTargets(
+            { id: entity.id, x: trigger.portalTargetX, y: trigger.portalTargetY },
+            snapCandidates,
+            trigger.targetEntityId
+          )
+        : { bestX: null, bestY: null };
 
     this.root.innerHTML = `
       <div class="pf-panel-header">
@@ -162,6 +197,52 @@ export class Inspector {
                     <input class="pf-input" type="number" step="0.05" min="0.1" max="5" value="${tr.scaleX}" data-ins="tsx" />
                     <input class="pf-input" type="number" step="0.05" min="0.1" max="5" value="${tr.scaleY}" data-ins="tsy" />
                   </div>
+                </div>
+                <div class="mt-2 pt-2 border-t border-[var(--pf-border)] space-y-1.5">
+                  <div class="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-dim)]">
+                    <span>Gizmo Snap &amp; Guides</span>
+                    <span class="font-normal text-[var(--pf-text-muted)]">${isIso ? '0.25 tile' : `${gridSize}px`}</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 text-[11px]">
+                    <label class="flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                      <input type="checkbox" ${snapEnabled ? 'checked' : ''} data-ins-snap /> Grid Snap
+                    </label>
+                    <label class="flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                      <input type="checkbox" ${guidesEnabled ? 'checked' : ''} data-ins-guides /> Guides
+                    </label>
+                    ${
+                      !isIso
+                        ? `<select class="pf-select !w-[62px] !h-[21px] !text-[10px] !px-1" aria-label="Grid Snap Size" data-ins-gridsize>
+                             ${[16, 32, 48, 64, 96]
+                               .map((s) => `<option value="${s}" ${gridSize === s ? 'selected' : ''}>${s}px</option>`)
+                               .join('')}
+                           </select>`
+                        : ''
+                    }
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button class="pf-btn pf-btn-surface !h-[21px] flex-1" data-ins-snap-now ${entity.locked ? 'disabled' : ''} title="Snap entity X/Y position to the active grid">Snap to Grid</button>
+                    ${
+                      isInteractive && alignSuggestions.bestX
+                        ? `<button class="pf-btn pf-btn-surface !h-[21px] !px-2" data-ins-align-x="${alignSuggestions.bestX.id}" ${entity.locked ? 'disabled' : ''} title="Align X with ${escapeAttr(alignSuggestions.bestX.name)} (${Math.round(alignSuggestions.bestX.x)})">Align X</button>`
+                        : ''
+                    }
+                    ${
+                      isInteractive && alignSuggestions.bestY
+                        ? `<button class="pf-btn pf-btn-surface !h-[21px] !px-2" data-ins-align-y="${alignSuggestions.bestY.id}" ${entity.locked ? 'disabled' : ''} title="Align Y with ${escapeAttr(alignSuggestions.bestY.name)} (${Math.round(alignSuggestions.bestY.y)})">Align Y</button>`
+                        : ''
+                    }
+                  </div>
+                  ${
+                    isInteractive && (alignSuggestions.bestX || alignSuggestions.bestY)
+                      ? `<div class="text-[10px] text-[var(--pf-text-dim)] truncate">Guides: ${[
+                          alignSuggestions.bestX ? `X→${escapeHtml(alignSuggestions.bestX.name)}` : '',
+                          alignSuggestions.bestY ? `Y→${escapeHtml(alignSuggestions.bestY.name)}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}</div>`
+                      : `<div class="text-[10px] text-[var(--pf-text-muted)]">Hold Alt while dragging to bypass snap.</div>`
+                  }
                 </div>
               </div>`
             : ''
@@ -538,6 +619,7 @@ export class Inspector {
                     <option value="close_door" ${trigger.action === 'close_door' ? 'selected' : ''}>Close Door</option>
                     <option value="awaken_shrine" ${trigger.action === 'awaken_shrine' ? 'selected' : ''}>Awaken Shrine</option>
                     <option value="emit_burst" ${trigger.action === 'emit_burst' ? 'selected' : ''}>Emit Particle Burst</option>
+                    <option value="teleport" ${trigger.action === 'teleport' ? 'selected' : ''}>Teleport (Portal)</option>
                   </select>
                 </div>
                 <div class="pf-field-row">
@@ -546,8 +628,11 @@ export class Inspector {
                     <option value="">None (Unlinked)</option>
                     ${candidateTargets
                       .map((t) => {
+                        const tTrg = t.getComponent<TriggerVolumeComponent>('triggerVolume');
                         const suffix = t.hasComponent('door')
                           ? ' [Door]'
+                          : tTrg?.action === 'teleport'
+                          ? ' [Portal]'
                           : t.hasComponent('interaction')
                           ? ' [Interact]'
                           : '';
@@ -556,6 +641,69 @@ export class Inspector {
                       .join('')}
                   </select>
                 </div>
+                ${
+                  trigger.action === 'teleport'
+                    ? `<div class="mt-1.5 pt-2 border-t border-purple-500/30 space-y-1.5">
+                        <div class="flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wider text-purple-300">
+                          <span>Portal Destination</span>
+                          ${
+                            !trigger.portalUseEntityTarget
+                              ? `<div class="flex items-center gap-1">
+                                   <button class="pf-btn pf-btn-surface !h-[18px] !px-1.5 !text-[10px]" data-ins-portal-snap ${entity.locked ? 'disabled' : ''} title="Snap portal destination coordinates to grid">Snap</button>
+                                   <button class="pf-btn pf-btn-surface !h-[18px] !px-1.5 !text-[10px]" data-ins-portal-cam title="Copy current Editor Camera coordinates">Set to Cam</button>
+                                 </div>`
+                              : ''
+                          }
+                        </div>
+                        <div class="pf-field-row">
+                          <span class="pf-field-label">Dest Source</span>
+                          <select class="pf-select" data-ins="prtuseent">
+                            <option value="coords" ${!trigger.portalUseEntityTarget ? 'selected' : ''}>Level Coordinates (X/Y)</option>
+                            <option value="entity" ${trigger.portalUseEntityTarget ? 'selected' : ''}>Linked Target Entity</option>
+                          </select>
+                        </div>
+                        ${
+                          !trigger.portalUseEntityTarget
+                            ? `<div class="pf-field-row">
+                                <span class="pf-field-label">Target (X/Y)</span>
+                                <div class="grid grid-cols-2 gap-1.5">
+                                  <input class="pf-input" type="number" step="8" value="${Math.round(trigger.portalTargetX)}" data-ins="prtx" title="Destination World X" />
+                                  <input class="pf-input" type="number" step="8" value="${Math.round(trigger.portalTargetY)}" data-ins="prty" title="Destination World Y" />
+                                </div>
+                              </div>
+                              ${
+                                portalAlignSuggestions.bestX || portalAlignSuggestions.bestY
+                                  ? `<div class="flex items-center gap-1.5">
+                                       ${
+                                         portalAlignSuggestions.bestX
+                                           ? `<button class="pf-btn pf-btn-surface !h-[19px] !px-2 !text-[10px] flex-1" data-ins-portal-align-x="${portalAlignSuggestions.bestX.id}" ${entity.locked ? 'disabled' : ''} title="Align destination X with ${escapeAttr(portalAlignSuggestions.bestX.name)}">Align Dst X</button>`
+                                           : ''
+                                       }
+                                       ${
+                                         portalAlignSuggestions.bestY
+                                           ? `<button class="pf-btn pf-btn-surface !h-[19px] !px-2 !text-[10px] flex-1" data-ins-portal-align-y="${portalAlignSuggestions.bestY.id}" ${entity.locked ? 'disabled' : ''} title="Align destination Y with ${escapeAttr(portalAlignSuggestions.bestY.name)}">Align Dst Y</button>`
+                                           : ''
+                                       }
+                                     </div>`
+                                  : ''
+                              }
+                              <div class="text-[10px] text-[var(--pf-text-muted)]">Drag purple beacon to snap &amp; align landing coords.</div>`
+                            : `<div class="pf-field-row">
+                                <span class="pf-field-label">Offset (X/Y)</span>
+                                <div class="grid grid-cols-2 gap-1.5">
+                                  <input class="pf-input" type="number" step="4" min="-320" max="320" value="${Math.round(trigger.portalOffsetX)}" data-ins="prtoffx" title="Arrival X Offset" />
+                                  <input class="pf-input" type="number" step="4" min="-320" max="320" value="${Math.round(trigger.portalOffsetY)}" data-ins="prtoffy" title="Arrival Y Offset" />
+                                </div>
+                              </div>
+                              ${
+                                trigger.targetEntityId === null
+                                  ? `<div class="text-[10px] text-amber-300">Link a Target Entity above to activate this portal.</div>`
+                                  : ''
+                              }`
+                        }
+                      </div>`
+                    : ''
+                }
                 <div class="pf-field-row">
                   <span class="pf-field-label">Prompt</span>
                   <input class="pf-input" type="text" value="${escapeAttr(trigger.prompt)}" data-ins="trgprompt" placeholder="Activate [E]" />
@@ -626,6 +774,66 @@ export class Inspector {
           }
         </div>
 
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Inventory Item Pickup</span>
+            ${
+              !pickup
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="itemPickup">Add Item</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="itemPickup">Remove</button>`
+            }
+          </div>
+          ${
+            pickup
+              ? `<div class="pf-field-row">
+                  <span class="pf-field-label">Item ID</span>
+                  <input class="pf-input" type="text" value="${escapeAttr(pickup.itemId)}" data-ins="itemid" />
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Name</span>
+                  <input class="pf-input" type="text" value="${escapeAttr(pickup.name)}" data-ins="itemname" />
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Category</span>
+                  <select class="pf-select" data-ins="itemcat">
+                    <option value="key" ${pickup.category === 'key' ? 'selected' : ''}>Key</option>
+                    <option value="weapon" ${pickup.category === 'weapon' ? 'selected' : ''}>Weapon</option>
+                    <option value="consumable" ${pickup.category === 'consumable' ? 'selected' : ''}>Consumable</option>
+                    <option value="relic" ${pickup.category === 'relic' ? 'selected' : ''}>Relic</option>
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Icon Texture</span>
+                  <select class="pf-select" data-ins="itemicon">
+                    ${textureKeys
+                      .map((k) => `<option value="${escapeAttr(k)}" ${k === pickup.iconKey ? 'selected' : ''}>${escapeHtml(k)}</option>`)
+                      .join('')}
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Qty / Radius</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" min="1" max="99" step="1" value="${pickup.quantity}" data-ins="itemqty" title="Stack Quantity" />
+                    <input class="pf-input" type="number" min="16" max="200" step="4" value="${Math.round(pickup.radius)}" data-ins="itemrad" title="Pickup Radius" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Accent Color</span>
+                  <div class="flex items-center gap-3">
+                    <input type="color" class="h-6 w-10 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer" value="${numToHex(pickup.color)}" data-ins="itemcol" />
+                    <label class="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                      <input type="checkbox" ${pickup.autoPickup ? 'checked' : ''} data-ins="itemauto" /> Auto-Pickup
+                    </label>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Description</span>
+                  <input class="pf-input" type="text" value="${escapeAttr(pickup.description)}" data-ins="itemdesc" />
+                </div>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No item pickup attached.</div>`
+          }
+        </div>
+
         ${
           anim
             ? `<div class="pf-section">
@@ -649,6 +857,10 @@ export class Inspector {
     `;
 
     this.wireEntityListeners(entity);
+    if (savedScrollTop > 0) {
+      const nextBody = this.root.querySelector<HTMLElement>('.pf-panel-body');
+      if (nextBody) nextBody.scrollTop = savedScrollTop;
+    }
   }
 
   private renderSceneInspector(): void {
@@ -1100,6 +1312,27 @@ export class Inspector {
     bindVal('[data-ins="tsx"]', 'change', (el) => commit(`Edit Scale X`, (e) => { const t = e.getComponent<TransformComponent>('transform'); if (t) t.scaleX = Number(el.value); }));
     bindVal('[data-ins="tsy"]', 'change', (el) => commit(`Edit Scale Y`, (e) => { const t = e.getComponent<TransformComponent>('transform'); if (t) t.scaleY = Number(el.value); }));
 
+    this.root.querySelector<HTMLInputElement>('[data-ins-snap]')?.addEventListener('change', () => {
+      this.store.toggleSnap();
+    });
+    this.root.querySelector<HTMLInputElement>('[data-ins-guides]')?.addEventListener('change', () => {
+      this.store.toggleAlignGuides();
+    });
+    this.root.querySelector<HTMLSelectElement>('[data-ins-gridsize]')?.addEventListener('change', (ev) => {
+      this.store.setGridSize(Number((ev.target as HTMLSelectElement).value));
+    });
+    this.root.querySelector('[data-ins-snap-now]')?.addEventListener('click', () => {
+      this.store.snapEntityToGrid(entity.id);
+    });
+    this.root.querySelector<HTMLButtonElement>('[data-ins-align-x]')?.addEventListener('click', (ev) => {
+      const targetId = Number((ev.currentTarget as HTMLButtonElement).getAttribute('data-ins-align-x'));
+      if (targetId) this.store.alignEntityToTarget(entity.id, targetId, 'x');
+    });
+    this.root.querySelector<HTMLButtonElement>('[data-ins-align-y]')?.addEventListener('click', (ev) => {
+      const targetId = Number((ev.currentTarget as HTMLButtonElement).getAttribute('data-ins-align-y'));
+      if (targetId) this.store.alignEntityToTarget(entity.id, targetId, 'y');
+    });
+
     bindVal('[data-ins="tex"]', 'change', (el) => commit(`Change Texture`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.textureKey = el.value; }));
     bindVal('[data-ins="layer"]', 'change', (el) => commit(`Change Layer`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.layer = el.value as RenderLayerId; }));
     bindVal('[data-ins="ax"]', 'change', (el) => commit(`Edit Anchor X`, (e) => { const s = e.getComponent<SpriteComponent>('sprite'); if (s) s.anchorX = Number(el.value); }));
@@ -1481,6 +1714,63 @@ export class Inspector {
       })
     );
 
+    bindVal('[data-ins="prtuseent"]', 'change', (el) =>
+      commit('Portal Destination Source', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.portalUseEntityTarget = el.value === 'entity';
+      })
+    );
+    bindVal('[data-ins="prtx"]', 'change', (el) =>
+      commit('Portal Target X', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.portalTargetX = Number(el.value);
+      })
+    );
+    bindVal('[data-ins="prty"]', 'change', (el) =>
+      commit('Portal Target Y', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.portalTargetY = Number(el.value);
+      })
+    );
+    bindVal('[data-ins="prtoffx"]', 'change', (el) =>
+      commit('Portal Offset X', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.portalOffsetX = Number(el.value);
+      })
+    );
+    bindVal('[data-ins="prtoffy"]', 'change', (el) =>
+      commit('Portal Offset Y', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.portalOffsetY = Number(el.value);
+      })
+    );
+    this.root.querySelector('[data-ins-portal-snap]')?.addEventListener('click', () => {
+      this.store.snapPortalTargetToGrid(entity.id);
+    });
+    this.root.querySelector<HTMLButtonElement>('[data-ins-portal-align-x]')?.addEventListener('click', (ev) => {
+      const targetId = Number((ev.currentTarget as HTMLButtonElement).getAttribute('data-ins-portal-align-x'));
+      if (targetId) this.store.alignPortalTargetToEntity(entity.id, targetId, 'x');
+    });
+    this.root.querySelector<HTMLButtonElement>('[data-ins-portal-align-y]')?.addEventListener('click', (ev) => {
+      const targetId = Number((ev.currentTarget as HTMLButtonElement).getAttribute('data-ins-portal-align-y'));
+      if (targetId) this.store.alignPortalTargetToEntity(entity.id, targetId, 'y');
+    });
+    this.root.querySelector('[data-ins-portal-cam]')?.addEventListener('click', () => {
+      const world = this.store.services.world;
+      const camPos =
+        world.getProjectionMode() === 'isometric'
+          ? world.coordinates.isoToWorld(world.camera.x, world.camera.y)
+          : { x: world.camera.x, y: world.camera.y };
+      commit('Set Portal Target to Camera', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) {
+          t.portalTargetX = Math.round(camPos.x);
+          t.portalTargetY = Math.round(camPos.y);
+          t.portalUseEntityTarget = false;
+        }
+      });
+    });
+
     bindVal('[data-ins="dooropen"]', 'change', (el) =>
       commit('Toggle Door Open', (e) => {
         const d = e.getComponent<DoorComponent>('door');
@@ -1613,6 +1903,67 @@ export class Inspector {
       });
     });
 
+    this.root.querySelector('[data-ins-add="itemPickup"]')?.addEventListener('click', () => {
+      commit('Add Inventory Item', (e) => {
+        e.addComponent(createItemPickup({ itemId: `item_${e.id}`, name: e.name || 'Relic Item' }));
+      });
+    });
+
+    bindVal('[data-ins="itemid"]', 'change', (el) =>
+      commit('Item ID', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p && el.value.trim()) p.itemId = el.value.trim();
+      })
+    );
+    bindVal('[data-ins="itemname"]', 'change', (el) =>
+      commit('Item Name', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p && el.value.trim()) p.name = el.value.trim();
+      })
+    );
+    bindVal('[data-ins="itemcat"]', 'change', (el) =>
+      commit('Item Category', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.category = el.value as InventoryItemCategory;
+      })
+    );
+    bindVal('[data-ins="itemicon"]', 'change', (el) =>
+      commit('Item Icon', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.iconKey = el.value;
+      })
+    );
+    bindVal('[data-ins="itemqty"]', 'change', (el) =>
+      commit('Item Quantity', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.quantity = Math.max(1, Math.floor(Number(el.value)));
+      })
+    );
+    bindVal('[data-ins="itemrad"]', 'change', (el) =>
+      commit('Item Pickup Radius', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.radius = Math.max(16, Math.min(200, Number(el.value)));
+      })
+    );
+    bindVal('[data-ins="itemcol"]', 'change', (el) =>
+      commit('Item Color', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.color = hexToNum(el.value);
+      })
+    );
+    bindVal('[data-ins="itemauto"]', 'change', (el) =>
+      commit('Item Auto-Pickup', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.autoPickup = (el as HTMLInputElement).checked;
+      })
+    );
+    bindVal('[data-ins="itemdesc"]', 'change', (el) =>
+      commit('Item Description', (e) => {
+        const p = e.getComponent<ItemPickupComponent>('itemPickup');
+        if (p) p.description = el.value;
+      })
+    );
+
     this.root.querySelectorAll('[data-ins-rem]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const comp = btn.getAttribute('data-ins-rem') as
@@ -1622,7 +1973,8 @@ export class Inspector {
           | 'particleEmitter'
           | 'collider'
           | 'triggerVolume'
-          | 'door';
+          | 'door'
+          | 'itemPickup';
         commit(`Remove ${comp}`, (e) => e.removeComponent(comp));
       });
     });

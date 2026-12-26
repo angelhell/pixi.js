@@ -34,7 +34,9 @@ import { InputManager } from './input/InputManager';
 import { MatterPhysicsAdapter } from './physics/PhysicsAdapter';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { PixiRenderer } from './rendering/Renderer';
+import { InventorySystem } from './runtime/InventorySystem';
 import { PlayController } from './runtime/PlayController';
+import { QuestSystem } from './runtime/QuestSystem';
 import { RuntimeInput } from './runtime/RuntimeInput';
 import { RuntimeRenderer } from './runtime/RuntimeRenderer';
 import { RuntimeScene, RuntimeServices } from './runtime/RuntimeScene';
@@ -90,6 +92,19 @@ async function bootstrap(): Promise<void> {
   let toolbar: Toolbar | null = null;
   let hierarchy: SceneHierarchy | null = null;
 
+  const questSystem = new QuestSystem({
+    onObjectiveProgress: (_questTitle, obj) => {
+      if (obj.completed) {
+        runtimeOverlay?.showToast(`Objective complete: ${obj.title}`);
+      }
+    },
+    onQuestCompleted: (quest) => {
+      audio.play('shrine_activate');
+      runtimeOverlay?.showToast(`Quest Completed: ${quest.title}`);
+    },
+  });
+  questSystem.subscribe((state) => runtimeOverlay?.updateQuests(state));
+
   const triggerSystem = new TriggerSystem(
     entities,
     input,
@@ -97,8 +112,34 @@ async function bootstrap(): Promise<void> {
     audio,
     particles,
     (msg) => runtimeOverlay?.showToast(msg),
-    engine.getQuality().maxParticles
+    engine.getQuality().maxParticles,
+    physics,
+    (dx, dy) => {
+      camera.setPosition(dx, dy - 24);
+      cameraController.effects.addShake(0.32);
+    },
+    (ev) => {
+      questSystem.recordEvent(ev);
+    }
   );
+
+  const inventorySystem = new InventorySystem(
+    entities,
+    input,
+    world.coordinates,
+    audio,
+    particles,
+    (msg) => runtimeOverlay?.showToast(msg),
+    engine.getQuality().maxParticles,
+    (itemId, itemName) => {
+      questSystem.recordEvent({
+        type: 'item_collect',
+        targetName: itemId,
+        detail: itemName,
+      });
+    }
+  );
+  inventorySystem.subscribe((state) => runtimeOverlay?.updateInventory(state));
 
   const services: RuntimeServices = {
     engine,
@@ -114,6 +155,8 @@ async function bootstrap(): Promise<void> {
     movementSystem,
     physicsSync,
     renderSync,
+    inventory: inventorySystem,
+    quests: questSystem,
     onObjectiveProgress: (activated, total, msg) => {
       runtimeOverlay?.setObjective(activated, total);
       if (msg) runtimeOverlay?.showToast(msg);
@@ -144,6 +187,7 @@ async function bootstrap(): Promise<void> {
   const modals = new EditorModals(mounts.modalEl, store);
   toolbar = new Toolbar(store, {
     onOpenProjectModal: () => void modals.openProjectsModal(),
+    onOpenSaveSlotsModal: () => modals.openSaveSlotsModal(),
     onNewSceneModal: () => modals.openNewSceneModal(),
     onExportJsonModal: () => modals.openExportJsonModal(),
     onImportJsonModal: () => modals.openImportJsonModal(),
@@ -171,15 +215,36 @@ async function bootstrap(): Promise<void> {
       settings.persist();
       runtimeOverlay?.setMuted(muted);
     },
+    onEquipItem: (itemId, slot) => {
+      if (inventorySystem.equipItem(itemId, slot)) {
+        const found = inventorySystem.getItems().find((i) => i.id === itemId);
+        if (found) runtimeOverlay?.showToast(`Equipped ${found.name}`);
+      }
+    },
+    onUnequipSlot: (slot) => {
+      const prev = inventorySystem.getEquippedItem(slot);
+      if (inventorySystem.unequipSlot(slot) && prev) {
+        runtimeOverlay?.showToast(`Unequipped ${prev.name}`);
+      }
+    },
+    onSelectActiveQuest: (questId) => {
+      questSystem.setActiveQuest(questId);
+    },
   });
   runtimeOverlay.mount(mounts.viewportPaneEl);
   runtimeOverlay.setMuted(restoredSettings.audio.muted);
+  runtimeOverlay.updateInventory(inventorySystem.getState());
+  runtimeOverlay.updateQuests(questSystem.getState());
   audio.setMuted(restoredSettings.audio.muted);
 
   playController.subscribe((st) => {
     triggerSystem.reset();
+    inventorySystem.reset();
+    questSystem.reset();
     runtimeOverlay?.setVisible(st.mode === 'play', runtimeScene.getActiveSceneData());
     runtimeOverlay?.setPaused(st.playStatus === 'paused');
+    runtimeOverlay?.updateInventory(inventorySystem.getState());
+    runtimeOverlay?.updateQuests(questSystem.getState());
     if (st.mode === 'play') {
       const c = runtimeScene.getActivatedCount();
       runtimeOverlay?.setObjective(c.activated, c.total);
@@ -233,13 +298,17 @@ async function bootstrap(): Promise<void> {
 
         if (isPlaying) {
           interactionSystem.update(dt);
+          inventorySystem.update(dt, true);
           if (triggerSystem.update(dt, true)) {
             physicsSync.syncBodiesFromEntities();
           }
           animationSystem.update(dt);
           const nearest = interactionSystem.getNearest();
           const trgPrompt = triggerSystem.getActivePrompt();
-          runtimeOverlay?.setPrompt(trgPrompt ? trgPrompt.prompt : nearest ? nearest.interaction.prompt : null);
+          const pickPrompt = inventorySystem.getActivePrompt();
+          runtimeOverlay?.setPrompt(
+            pickPrompt ? pickPrompt.prompt : trgPrompt ? trgPrompt.prompt : nearest ? nearest.interaction.prompt : null
+          );
         } else {
           if (triggerSystem.update(dt, false)) {
             physicsSync.syncBodiesFromEntities();
@@ -319,7 +388,17 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    if (playController.getMode() === 'play' || typing) return;
+    if (playController.getMode() === 'play') {
+      if (!typing && ev.key.toLowerCase() === 'i') {
+        ev.preventDefault();
+        runtimeOverlay?.toggleInventory();
+      } else if (!typing && ev.key.toLowerCase() === 'q') {
+        ev.preventDefault();
+        runtimeOverlay?.toggleQuestLog();
+      }
+      return;
+    }
+    if (typing) return;
 
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
       ev.preventDefault();
@@ -330,7 +409,10 @@ async function bootstrap(): Promise<void> {
       store.history.redo();
     } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
       ev.preventDefault();
-      void store.saveProject();
+      if (ev.shiftKey) modals.openSaveSlotsModal();
+      else void store.saveProject();
+    } else if (ev.key === 'Escape' && !mounts.modalEl.classList.contains('hidden')) {
+      modals.close();
     } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'd') {
       ev.preventDefault();
       const sel = store.getSelectedEntityId();

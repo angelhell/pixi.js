@@ -14,6 +14,7 @@ import { EntityManager } from '../src/entities/EntityManager';
 import {
   ColliderComponent,
   DoorComponent,
+  ItemPickupComponent,
   LightEmitterComponent,
   PARTICLE_EMITTER_PRESETS,
   ParticleEmitterComponent,
@@ -28,7 +29,9 @@ import { TriggerSystem } from '../src/entities/systems/TriggerSystem';
 import { InputManager } from '../src/input/InputManager';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld';
 import { HeadlessRenderBackend } from '../src/rendering/Renderer';
+import { canEquipInSlot, InventorySystem } from '../src/runtime/InventorySystem';
 import { PlayController } from '../src/runtime/PlayController';
+import { QuestSystem } from '../src/runtime/QuestSystem';
 import { RuntimeInput } from '../src/runtime/RuntimeInput';
 import { RuntimeScene, RuntimeServices } from '../src/runtime/RuntimeScene';
 import { World } from '../src/world/World';
@@ -59,6 +62,11 @@ async function createHeadlessStudio(): Promise<{
   particles.attachSceneSource(entities, world);
   const fog = new FogSystem(renderer);
 
+  const quests = new QuestSystem();
+  const inventory = new InventorySystem(entities, input, world.coordinates, audio, particles, undefined, 320, (itemId, itemName) => {
+    quests.recordEvent({ type: 'item_collect', targetName: itemId, detail: itemName });
+  });
+
   const services: RuntimeServices = {
     engine,
     renderer,
@@ -73,6 +81,8 @@ async function createHeadlessStudio(): Promise<{
     movementSystem,
     physicsSync,
     renderSync,
+    inventory,
+    quests,
   };
 
   const runtimeScene = new RuntimeScene();
@@ -484,5 +494,307 @@ describe('PIXI FORGE Editor & Runtime Suite', () => {
     expect(editorGate.getComponent<DoorComponent>('door')!.locked).toBe(true);
     store.history.undo();
     expect(editorGate.getComponent<DoorComponent>('door')!.locked).toBe(false);
+  });
+
+  it('teleports player via coordinate and linked two-way portals with physics sync and anti-ping-pong safety', async () => {
+    const { store, services } = await createHeadlessStudio();
+    const hero = services.entities.findByTag('player')[0]!;
+    const heroTr = hero.getComponent<TransformComponent>('transform')!;
+    const heroCol = hero.getComponent<ColliderComponent>('collider')!;
+    const input = new InputManager(services.engine.events);
+    let camSnapped: { x: number; y: number } | null = null;
+    const triggerSystem = new TriggerSystem(
+      services.entities,
+      input,
+      services.world.coordinates,
+      services.audio,
+      services.particles,
+      undefined,
+      320,
+      services.physics,
+      (dx, dy) => {
+        camSnapped = { x: dx, y: dy };
+      }
+    );
+
+    // 1. Explicit coordinate portal (on enter)
+    const coordPortal = store.createEntityFromTemplate('portal', 300, 300);
+    const cpTrg = coordPortal.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+    cpTrg.mode = 'enter';
+    cpTrg.portalUseEntityTarget = false;
+    cpTrg.portalTargetX = 920;
+    cpTrg.portalTargetY = 640;
+
+    heroTr.x = 300;
+    heroTr.y = 300;
+    triggerSystem.update(0.1, true);
+    expect(heroTr.x).toBe(920);
+    expect(heroTr.y).toBe(640);
+    const body = services.physics.getBody(heroCol.bodyId);
+    expect(body?.position.x).toBeCloseTo(920 + heroCol.offsetX, 2);
+    expect(body?.position.y).toBeCloseTo(640 + heroCol.offsetY, 2);
+    expect(camSnapped).toEqual({ x: 920, y: 640 });
+
+    // 2. Two-way linked portals in 'enter' mode must not ping-pong back on next frame
+    const portalA = store.createEntityFromTemplate('portal', 400, 800);
+    const portalB = store.createEntityFromTemplate('portal', 1400, 800);
+    const trgA = portalA.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+    const trgB = portalB.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+    trgA.mode = 'enter';
+    trgA.portalUseEntityTarget = true;
+    trgA.targetEntityId = portalB.id;
+    trgA.portalOffsetX = 0;
+    trgA.portalOffsetY = 0;
+
+    trgB.mode = 'enter';
+    trgB.portalUseEntityTarget = true;
+    trgB.targetEntityId = portalA.id;
+    trgB.portalOffsetX = 0;
+    trgB.portalOffsetY = 0;
+
+    const portalATr = portalA.getComponent<TransformComponent>('transform')!;
+    const portalBTr = portalB.getComponent<TransformComponent>('transform')!;
+
+    heroTr.x = portalATr.x;
+    heroTr.y = portalATr.y;
+    triggerSystem.update(0.6, true);
+    expect(heroTr.x).toBe(portalBTr.x);
+    expect(heroTr.y).toBe(portalBTr.y);
+    expect(trgB.isPlayerInside).toBe(true);
+
+    // Next frame: still inside B, must NOT teleport back to A
+    triggerSystem.update(0.05, true);
+    expect(heroTr.x).toBe(portalBTr.x);
+    expect(heroTr.y).toBe(portalBTr.y);
+  });
+
+  it('serializes portal fields in scene JSON, remaps starter portals on Play/Stop, and supports undo history', async () => {
+    const { store, playController, services } = await createHeadlessStudio();
+    const west = services.entities.getAll().find((e) => e.name === 'WestGrovePortal')!;
+    const east = services.entities.getAll().find((e) => e.name === 'EastPoolPortal')!;
+    expect(west).toBeDefined();
+    expect(east).toBeDefined();
+    expect(west.getComponent<TriggerVolumeComponent>('triggerVolume')!.targetEntityId).toBe(east.id);
+    expect(east.getComponent<TriggerVolumeComponent>('triggerVolume')!.targetEntityId).toBe(west.id);
+
+    playController.play(undefined, true);
+    const playWest = services.entities.getAll().find((e) => e.name === 'WestGrovePortal')!;
+    const playEast = services.entities.getAll().find((e) => e.name === 'EastPoolPortal')!;
+    expect(playWest.getComponent<TriggerVolumeComponent>('triggerVolume')!.targetEntityId).toBe(playEast.id);
+    expect(playEast.getComponent<TriggerVolumeComponent>('triggerVolume')!.targetEntityId).toBe(playWest.id);
+    playController.stop();
+
+    const snap = store.runtimeScene.exportSnapshot(services)!;
+    const westJson = snap.entities.find((e) => e.name === 'WestGrovePortal')!;
+    expect(westJson.triggerVolume?.action).toBe('teleport');
+    expect(westJson.triggerVolume?.portalUseEntityTarget).toBe(true);
+    expect(westJson.triggerVolume?.portalTargetX).toBe(1580);
+    expect(westJson.triggerVolume?.portalTargetY).toBe(740);
+
+    const liveWest = services.entities.getAll().find((e) => e.name === 'WestGrovePortal')!;
+    store.commitEntitySnapshotChange(liveWest.id, 'Edit Portal Destination', westJson, (e) => {
+      const tv = e.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+      tv.portalUseEntityTarget = false;
+      tv.portalTargetX = 1234;
+      tv.portalTargetY = 567;
+      tv.portalOffsetX = 16;
+    });
+    const edited = liveWest.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+    expect(edited.portalUseEntityTarget).toBe(false);
+    expect(edited.portalTargetX).toBe(1234);
+    expect(edited.portalTargetY).toBe(567);
+
+    store.history.undo();
+    const undone = liveWest.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+    expect(undone.portalUseEntityTarget).toBe(true);
+    expect(undone.portalTargetX).toBe(1580);
+    expect(undone.portalTargetY).toBe(740);
+    expect(undone.portalOffsetX).toBe(0);
+  });
+
+  it('collects world itemPickup entities, stacks quantities, and validates drag-and-drop equipment slots', async () => {
+    const { store, services } = await createHeadlessStudio();
+    const inv = services.inventory!;
+    const hero = services.entities.findByTag('player')[0]!;
+    const heroTr = hero.getComponent<TransformComponent>('transform')!;
+
+    // Starter scene inventory should hydrate cleanly
+    expect(inv.getItems().length).toBeGreaterThanOrEqual(3);
+    expect(inv.getEquippedItem('weapon')?.id).toBe('wayfarer_dagger');
+    expect(inv.getEquippedItem('relic')?.id).toBe('moonstone_charm');
+    expect(inv.getEquippedItem('key')).toBeNull();
+
+    // Category-to-slot validation
+    expect(canEquipInSlot('key', 'key')).toBe(true);
+    expect(canEquipInSlot('key', 'weapon')).toBe(false);
+    expect(canEquipInSlot('weapon', 'weapon')).toBe(true);
+    expect(canEquipInSlot('consumable', 'relic')).toBe(true);
+    expect(inv.equipItem('iron_gate_key', 'weapon')).toBe(false);
+    expect(inv.equipItem('iron_gate_key', 'key')).toBe(true);
+    expect(inv.getEquippedItem('key')?.id).toBe('iron_gate_key');
+
+    // Collect world SanctumGoldKey via autoPickup
+    const keyEnt = services.entities.getAll().find((e) => e.name === 'SanctumGoldKey')!;
+    const keyTr = keyEnt.getComponent<TransformComponent>('transform')!;
+    const keyPickup = keyEnt.getComponent<ItemPickupComponent>('itemPickup')!;
+    heroTr.x = keyTr.x;
+    heroTr.y = keyTr.y;
+
+    const collected = inv.update(0.1, true);
+    expect(collected).toBe(true);
+    expect(keyPickup.collected).toBe(true);
+    expect(keyEnt.visible).toBe(false);
+    expect(inv.getItems().some((i) => i.id === 'sanctum_gold_key')).toBe(true);
+
+    // Swap newly collected key into Key slot & unequip cleanly
+    expect(inv.equipItem('sanctum_gold_key', 'key')).toBe(true);
+    expect(inv.getEquippedItem('key')?.id).toBe('sanctum_gold_key');
+    expect(inv.unequipSlot('key')).toBe(true);
+    expect(inv.getEquippedItem('key')).toBeNull();
+
+    // Stacking identical item IDs increments quantity
+    inv.addItem({
+      id: 'starlight_elixir',
+      name: 'Starlight Elixir',
+      category: 'consumable',
+      iconKey: 'item_potion_elixir',
+      quantity: 2,
+      description: 'Restores vitality.',
+      color: 0x34d399,
+    });
+    const elixir = store.createEntityFromTemplate('item', 400, 400);
+    const ePickup = elixir.getComponent<ItemPickupComponent>('itemPickup')!;
+    ePickup.itemId = 'starlight_elixir';
+    ePickup.category = 'consumable';
+    ePickup.quantity = 3;
+    const eTr = elixir.getComponent<TransformComponent>('transform')!;
+    heroTr.x = eTr.x;
+    heroTr.y = eTr.y;
+    inv.update(0.15, true);
+    expect(inv.getItems().find((i) => i.id === 'starlight_elixir')?.quantity).toBe(5);
+  });
+
+  it('persists inventory state and itemPickup entities in scene JSON, restores on Play/Stop, and supports undo', async () => {
+    const { store, playController, services } = await createHeadlessStudio();
+    const inv = services.inventory!;
+
+    const prePlaySnap = store.runtimeScene.exportSnapshot(services)!;
+    expect(prePlaySnap.inventory?.equipped.weapon).toBe('wayfarer_dagger');
+    expect(prePlaySnap.entities.some((e) => e.name === 'MoonbladeSword' && e.itemPickup?.category === 'weapon')).toBe(true);
+
+    // Play Mode: collect MoonbladeSword & equip it
+    playController.play(undefined, true);
+    const hero = services.entities.findByTag('player')[0]!;
+    const heroTr = hero.getComponent<TransformComponent>('transform')!;
+    const blade = services.entities.getAll().find((e) => e.name === 'MoonbladeSword')!;
+    const bladeTr = blade.getComponent<TransformComponent>('transform')!;
+    heroTr.x = bladeTr.x;
+    heroTr.y = bladeTr.y;
+    inv.update(0.1, true);
+    inv.equipItem('moonblade_sword', 'weapon');
+    expect(inv.getEquippedItem('weapon')?.id).toBe('moonblade_sword');
+
+    const playSnap = store.runtimeScene.exportSnapshot(services)!;
+    expect(playSnap.inventory?.equipped.weapon).toBe('moonblade_sword');
+    expect(playSnap.inventory?.items.some((i) => i.id === 'moonblade_sword')).toBe(true);
+
+    // Stop restores exact pre-play inventory & world item state
+    playController.stop();
+    expect(inv.getEquippedItem('weapon')?.id).toBe('wayfarer_dagger');
+    expect(inv.getItems().some((i) => i.id === 'moonblade_sword')).toBe(false);
+    const restoredBlade = services.entities.getAll().find((e) => e.name === 'MoonbladeSword')!;
+    expect(restoredBlade.visible).toBe(true);
+    expect(restoredBlade.getComponent<ItemPickupComponent>('itemPickup')!.collected).toBe(false);
+
+    // Undo works on itemPickup component edits
+    const bladeJson = store.runtimeScene.exportSnapshot(services)!.entities.find((e) => e.name === 'MoonbladeSword')!;
+    store.commitEntitySnapshotChange(restoredBlade.id, 'Edit Item Qty', bladeJson, (e) => {
+      const p = e.getComponent<ItemPickupComponent>('itemPickup')!;
+      p.quantity = 4;
+      p.name = 'Twin Moonblades';
+    });
+    expect(restoredBlade.getComponent<ItemPickupComponent>('itemPickup')!.quantity).toBe(4);
+    store.history.undo();
+    expect(restoredBlade.getComponent<ItemPickupComponent>('itemPickup')!.quantity).toBe(1);
+    expect(restoredBlade.getComponent<ItemPickupComponent>('itemPickup')!.name).toBe('Moonblade');
+  });
+
+  it('tracks door, portal, and item completion events in QuestSystem and restores state on Play/Stop', async () => {
+    const { store, playController, services } = await createHeadlessStudio();
+    const quests = services.quests!;
+    const inv = services.inventory!;
+    const input = new InputManager(services.engine.events);
+
+    // Starter quests hydrate from scene JSON
+    const initialSummary = quests.getSummary();
+    expect(initialSummary.totalQuests).toBe(2);
+    expect(initialSummary.completedQuests).toBe(0);
+    expect(quests.getActiveQuest()?.id).toBe('paths_of_sanctuary');
+
+    playController.play(undefined, true);
+    const triggerSystem = new TriggerSystem(
+      services.entities,
+      input,
+      services.world.coordinates,
+      services.audio,
+      services.particles,
+      undefined,
+      320,
+      services.physics,
+      undefined,
+      (ev) => quests.recordEvent(ev)
+    );
+
+    const hero = services.entities.findByTag('player')[0]!;
+    const heroTr = hero.getComponent<TransformComponent>('transform')!;
+
+    // 1. Step onto SanctumGatePlate -> opens SanctumNorthGate -> completes door_open objective
+    const plate = services.entities.getAll().find((e) => e.name === 'SanctumGatePlate')!;
+    const plateTr = plate.getComponent<TransformComponent>('transform')!;
+    heroTr.x = plateTr.x;
+    heroTr.y = plateTr.y;
+    triggerSystem.update(0.5, true);
+
+    let mainQuest = quests.getState().quests.find((q) => q.id === 'paths_of_sanctuary')!;
+    expect(mainQuest.objectives.find((o) => o.id === 'open_north_gate')?.completed).toBe(true);
+    expect(quests.getState().eventLog.some((e) => e.type === 'door_open' && e.targetName === 'SanctumNorthGate')).toBe(true);
+
+    // 2. Travel through WestGrovePortal (switch temporarily to enter for deterministic headless check)
+    const westPortal = services.entities.getAll().find((e) => e.name === 'WestGrovePortal')!;
+    const wpTr = westPortal.getComponent<TransformComponent>('transform')!;
+    const wpTrg = westPortal.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+    wpTrg.mode = 'enter';
+    heroTr.x = wpTr.x;
+    heroTr.y = wpTr.y;
+    triggerSystem.update(0.6, true);
+
+    mainQuest = quests.getState().quests.find((q) => q.id === 'paths_of_sanctuary')!;
+    expect(mainQuest.objectives.find((o) => o.id === 'use_west_portal')?.completed).toBe(true);
+    expect(quests.getState().eventLog.some((e) => e.type === 'portal_use' && e.targetName === 'WestGrovePortal')).toBe(true);
+
+    // 3. Collect SanctumGoldKey -> completes final objective & entire quest, auto-advances tracker
+    const keyEnt = services.entities.getAll().find((e) => e.name === 'SanctumGoldKey')!;
+    const keyTr = keyEnt.getComponent<TransformComponent>('transform')!;
+    heroTr.x = keyTr.x;
+    heroTr.y = keyTr.y;
+    inv.update(0.2, true);
+
+    const playSnap = store.runtimeScene.exportSnapshot(services)!;
+    const completedMain = playSnap.quests!.quests.find((q) => q.id === 'paths_of_sanctuary')!;
+    expect(completedMain.status).toBe('completed');
+    expect(quests.getActiveQuest()?.id).toBe('awaken_shrines');
+    expect(quests.getSummary().completedQuests).toBe(1);
+
+    // 4. Wildcard shrine event increments progress toward 3/3
+    quests.recordEvent({ type: 'shrine_awaken', targetName: 'WestMoonShrine' });
+    const shrineQuest = quests.getState().quests.find((q) => q.id === 'awaken_shrines')!;
+    expect(shrineQuest.objectives[0]?.currentCount).toBe(1);
+    expect(shrineQuest.objectives[0]?.completed).toBe(false);
+
+    // 5. Stop restores pre-play quest log and event feed
+    playController.stop();
+    expect(quests.getSummary().completedQuests).toBe(0);
+    expect(quests.getState().eventLog.length).toBe(0);
+    expect(quests.getActiveQuest()?.id).toBe('paths_of_sanctuary');
   });
 });

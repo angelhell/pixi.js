@@ -6,12 +6,14 @@ import {
   createCollider,
   createDepth,
   createDoor,
+  createItemPickup,
   createLightEmitter,
   createParticleEmitter,
   createSprite,
   createTransform,
   createTriggerVolume,
   DoorComponent,
+  ItemPickupComponent,
   LightEmitterComponent,
   ParticleEmitterComponent,
   SpriteComponent,
@@ -22,6 +24,7 @@ import { Entity } from '../entities/Entity';
 import { PlayController } from '../runtime/PlayController';
 import { RuntimeScene, RuntimeServices } from '../runtime/RuntimeScene';
 import { ProjectStore } from '../storage/ProjectStore';
+import { SceneSlotManager } from '../storage/SceneSlotManager';
 import {
   cloneScene,
   ForgeProject,
@@ -34,6 +37,7 @@ import {
 } from '../world/SceneSerializer';
 import { CommandHistory } from './CommandHistory';
 import { ConsoleService } from './Console';
+import { classifyEntityForSnap, SnapCandidate, snapToGrid } from './GizmoSnap';
 
 export type EditorTool = 'select' | 'move' | 'rotate' | 'scale' | 'tile';
 export type ViewportDisplayMode = 'shaded' | 'wireframe' | 'depth';
@@ -47,7 +51,9 @@ export type EntityTemplateKind =
   | 'pillar'
   | 'emitter'
   | 'trigger'
+  | 'portal'
   | 'door'
+  | 'item'
   | 'empty';
 
 export interface MissingAssetRef {
@@ -60,6 +66,7 @@ export class EditorStore {
   public readonly history = new CommandHistory(120);
   public readonly console = new ConsoleService();
   public readonly projectStore = new ProjectStore();
+  public readonly sceneSlots = new SceneSlotManager();
 
   private project: ForgeProject;
   private selectedEntityId: number | null = null;
@@ -68,6 +75,7 @@ export class EditorStore {
   private bottomTab: BottomDockTab = 'assets';
   private gridEnabled = true;
   private snapEnabled = true;
+  private alignGuidesEnabled = true;
   private gridSize = 32;
   private showColliders = false;
   private showDepthOverlay = false;
@@ -181,6 +189,15 @@ export class EditorStore {
     this.notify();
   }
 
+  isAlignGuidesEnabled(): boolean {
+    return this.alignGuidesEnabled;
+  }
+
+  toggleAlignGuides(): void {
+    this.alignGuidesEnabled = !this.alignGuidesEnabled;
+    this.notify();
+  }
+
   getGridSize(): number {
     return this.gridSize;
   }
@@ -188,6 +205,136 @@ export class EditorStore {
   setGridSize(size: number): void {
     this.gridSize = Math.max(8, Math.min(256, size));
     this.notify();
+  }
+
+  getSnapCandidatesForEntity(excludeId: number, linkedTargetId?: number | null): SnapCandidate[] {
+    const out: SnapCandidate[] = [];
+    for (const ent of this.services.entities.getAll()) {
+      if (ent.id === excludeId || !ent.visible || !ent.hasComponent('transform')) continue;
+      const wt = this.services.entities.getWorldTransform(ent);
+      const trg = ent.getComponent<TriggerVolumeComponent>('triggerVolume');
+      const flags = classifyEntityForSnap(ent.name, ent.tag, {
+        hasDoor: ent.hasComponent('door'),
+        hasTrigger: Boolean(trg),
+        isPortal: trg?.action === 'teleport',
+        isLinked: linkedTargetId !== undefined && linkedTargetId !== null && ent.id === linkedTargetId,
+      });
+      out.push({
+        id: ent.id,
+        name: ent.name,
+        tag: ent.tag,
+        x: wt.x,
+        y: wt.y,
+        ...flags,
+      });
+    }
+    return out;
+  }
+
+  snapEntityToGrid(id: number): boolean {
+    const ent = this.services.entities.getEntity(id);
+    const tr = ent?.getComponent<TransformComponent>('transform');
+    if (!ent || !tr || ent.locked) return false;
+    const mode = this.services.world.getProjectionMode();
+    const parent = ent.parentId !== null ? this.services.entities.getEntity(ent.parentId) : undefined;
+    const parentWt = parent ? this.services.entities.getWorldTransform(parent) : { x: 0, y: 0, z: 0 };
+    const nextWorldX = snapToGrid(parentWt.x + tr.x, this.gridSize, mode);
+    const nextWorldY = snapToGrid(parentWt.y + tr.y, this.gridSize, mode);
+    const nextX = Math.round((nextWorldX - parentWt.x) * 100) / 100;
+    const nextY = Math.round((nextWorldY - parentWt.y) * 100) / 100;
+    if (nextX === tr.x && nextY === tr.y) {
+      this.setStatusMessage(`${ent.name} already snapped to grid`);
+      return false;
+    }
+    const before = serializeEntity(ent);
+    this.commitEntitySnapshotChange(ent.id, `Snap ${ent.name} to Grid`, before, (target) => {
+      const t = target.getComponent<TransformComponent>('transform');
+      if (t) {
+        t.x = nextX;
+        t.y = nextY;
+      }
+    });
+    this.setStatusMessage(`Snapped ${ent.name} to ${nextWorldX}, ${nextWorldY}`);
+    return true;
+  }
+
+  snapPortalTargetToGrid(id: number): boolean {
+    const ent = this.services.entities.getEntity(id);
+    const trg = ent?.getComponent<TriggerVolumeComponent>('triggerVolume');
+    if (!ent || !trg || ent.locked || trg.action !== 'teleport' || trg.portalUseEntityTarget) return false;
+    const mode = this.services.world.getProjectionMode();
+    const nextX = snapToGrid(trg.portalTargetX, this.gridSize, mode);
+    const nextY = snapToGrid(trg.portalTargetY, this.gridSize, mode);
+    if (nextX === trg.portalTargetX && nextY === trg.portalTargetY) {
+      this.setStatusMessage(`${ent.name} destination already snapped`);
+      return false;
+    }
+    const before = serializeEntity(ent);
+    this.commitEntitySnapshotChange(ent.id, `Snap ${ent.name} Portal Destination`, before, (target) => {
+      const tv = target.getComponent<TriggerVolumeComponent>('triggerVolume');
+      if (tv) {
+        tv.portalTargetX = nextX;
+        tv.portalTargetY = nextY;
+      }
+    });
+    this.setStatusMessage(`Snapped portal destination to ${nextX}, ${nextY}`);
+    return true;
+  }
+
+  alignEntityToTarget(id: number, targetId: number, axis: 'x' | 'y' | 'both'): boolean {
+    const ent = this.services.entities.getEntity(id);
+    const target = this.services.entities.getEntity(targetId);
+    const tr = ent?.getComponent<TransformComponent>('transform');
+    if (!ent || !target || !tr || ent.locked || !target.hasComponent('transform')) return false;
+    const targetWt = this.services.entities.getWorldTransform(target);
+    const parent = ent.parentId !== null ? this.services.entities.getEntity(ent.parentId) : undefined;
+    const parentWt = parent ? this.services.entities.getWorldTransform(parent) : { x: 0, y: 0, z: 0 };
+    const nextX = axis === 'x' || axis === 'both' ? Math.round((targetWt.x - parentWt.x) * 100) / 100 : tr.x;
+    const nextY = axis === 'y' || axis === 'both' ? Math.round((targetWt.y - parentWt.y) * 100) / 100 : tr.y;
+    if (nextX === tr.x && nextY === tr.y) {
+      this.setStatusMessage(`${ent.name} already aligned with ${target.name}`);
+      return false;
+    }
+    const before = serializeEntity(ent);
+    const axisLabel = axis === 'both' ? 'XY' : axis.toUpperCase();
+    this.commitEntitySnapshotChange(ent.id, `Align ${ent.name} ${axisLabel} to ${target.name}`, before, (e) => {
+      const t = e.getComponent<TransformComponent>('transform');
+      if (t) {
+        t.x = nextX;
+        t.y = nextY;
+      }
+    });
+    this.setStatusMessage(`Aligned ${ent.name} ${axisLabel} to ${target.name}`);
+    return true;
+  }
+
+  alignPortalTargetToEntity(id: number, targetId: number, axis: 'x' | 'y' | 'both'): boolean {
+    const ent = this.services.entities.getEntity(id);
+    const target = this.services.entities.getEntity(targetId);
+    const trg = ent?.getComponent<TriggerVolumeComponent>('triggerVolume');
+    if (!ent || !target || !trg || ent.locked || !target.hasComponent('transform') || trg.portalUseEntityTarget) {
+      return false;
+    }
+    const targetWt = this.services.entities.getWorldTransform(target);
+    const nextX = axis === 'x' || axis === 'both' ? Math.round(targetWt.x * 100) / 100 : trg.portalTargetX;
+    const nextY = axis === 'y' || axis === 'both' ? Math.round(targetWt.y * 100) / 100 : trg.portalTargetY;
+    if (nextX === trg.portalTargetX && nextY === trg.portalTargetY) return false;
+    const before = serializeEntity(ent);
+    const axisLabel = axis === 'both' ? 'XY' : axis.toUpperCase();
+    this.commitEntitySnapshotChange(
+      ent.id,
+      `Align ${ent.name} Portal Dest ${axisLabel} to ${target.name}`,
+      before,
+      (e) => {
+        const tv = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (tv) {
+          tv.portalTargetX = nextX;
+          tv.portalTargetY = nextY;
+        }
+      }
+    );
+    this.setStatusMessage(`Aligned portal destination ${axisLabel} to ${target.name}`);
+    return true;
   }
 
   isCollidersVisible(): boolean {
@@ -479,6 +626,33 @@ export class EditorStore {
     this.setStatusMessage(`Active Scene: ${target.name}`);
   }
 
+  loadSerializedScene(scene: SerializedScene, sourceLabel?: string): void {
+    if (this.playController.getMode() === 'play') {
+      this.playController.stop();
+    }
+    this.timelinePlaying = false;
+    this.timelineTime = 0;
+    this.syncCurrentSceneIntoProject();
+
+    const cloned = cloneScene(scene);
+    const existingIdx = this.project.scenes.findIndex((s) => s.id === cloned.id);
+    if (existingIdx >= 0) {
+      this.project.scenes[existingIdx] = cloned;
+    } else {
+      this.project.scenes.push(cloned);
+    }
+
+    this.project.activeSceneId = cloned.id;
+    this.selectedEntityId = null;
+    this.history.clear();
+    this.dirty = true;
+    this.runtimeScene.loadScene(cloned, this.services, { playable: false });
+    this.applyProjectCustomClipsToEntities();
+    const label = sourceLabel ? `"${sourceLabel}" (${cloned.name})` : `"${cloned.name}"`;
+    this.console.push('info', 'SaveSlots', `Loaded scene slot ${label}`);
+    this.setStatusMessage(`Loaded slot: ${sourceLabel ?? cloned.name}`);
+  }
+
   createNewScene(name: string, projectionMode: 'topdown-25d' | 'isometric'): void {
     this.syncCurrentSceneIntoProject();
     const id = `scene_${Date.now().toString(36)}`;
@@ -647,6 +821,52 @@ export class EditorStore {
               color: 0x38bdf8,
             }),
           };
+        case 'portal':
+          return {
+            id: 0,
+            name: `Portal_${uid}`,
+            tag: 'portal',
+            folder: 'Interactive',
+            parentId: null,
+            active: true,
+            visible: true,
+            locked: false,
+            transform: createTransform(x, y, 0, 1, 1, 0),
+            lightEmitter: createLightEmitter({
+              lightId: `portal_glow_${uid}`,
+              color: 0xa855f7,
+              radius: 145,
+              intensity: 0.68,
+              offsetY: -14,
+              flickerSpeed: 4.5,
+              flickerAmount: 0.14,
+            }),
+            particleEmitter: createParticleEmitter({
+              emitterId: `portal_fx_${uid}`,
+              preset: 'aura',
+              color: 0xa855f7,
+              secondaryColor: 0x38bdf8,
+              rate: 18,
+              radius: 34,
+              offsetY: -10,
+              blendMode: 'add',
+            }),
+            triggerVolume: createTriggerVolume({
+              triggerId: `prt_${uid}`,
+              shape: 'circle',
+              radius: 48,
+              mode: 'interact',
+              action: 'teleport',
+              prompt: 'Enter Portal [E]',
+              color: 0xa855f7,
+              portalTargetX: Math.round(x + 220),
+              portalTargetY: Math.round(y),
+              portalUseEntityTarget: false,
+              portalOffsetX: 0,
+              portalOffsetY: 0,
+              cooldown: 0.45,
+            }),
+          };
         case 'door':
           return {
             id: 0,
@@ -688,6 +908,40 @@ export class EditorStore {
               animationStyle: 'slide_up',
               openOffsetZ: 72,
               speed: 4.5,
+            }),
+          };
+        case 'item':
+          return {
+            id: 0,
+            name: `PickupItem_${uid}`,
+            tag: 'item',
+            folder: 'Interactive',
+            parentId: null,
+            active: true,
+            visible: true,
+            locked: false,
+            transform: createTransform(x, y, 0, 0.9, 0.9, 0),
+            depth: createDepth({ offset: 2, perspectiveScale: true, castShadow: true, shadowRadiusX: 12, shadowRadiusY: 5 }),
+            sprite: createSprite(textureKeyOverride ?? 'item_key_gold', { anchorX: 0.5, anchorY: 0.72 }),
+            lightEmitter: createLightEmitter({
+              lightId: `item_glow_${uid}`,
+              color: 0xfbbf24,
+              radius: 90,
+              intensity: 0.48,
+              offsetY: -18,
+              flickerSpeed: 3.5,
+              flickerAmount: 0.14,
+            }),
+            itemPickup: createItemPickup({
+              itemId: `item_${uid}`,
+              name: `Sanctum Key`,
+              category: 'key',
+              iconKey: textureKeyOverride ?? 'item_key_gold',
+              quantity: 1,
+              description: 'An ornate brass key etched with moonstone runes.',
+              color: 0xfbbf24,
+              radius: 56,
+              autoPickup: true,
             }),
           };
         case 'shrine':
@@ -1059,6 +1313,15 @@ export class EditorStore {
       );
     } else if (door && !data.door) {
       entity.removeComponent('door');
+    }
+
+    const pickup = entity.getComponent<ItemPickupComponent>('itemPickup');
+    if (pickup && data.itemPickup) {
+      Object.assign(pickup, data.itemPickup);
+    } else if (!pickup && data.itemPickup) {
+      entity.addComponent(createItemPickup(data.itemPickup));
+    } else if (pickup && !data.itemPickup) {
+      entity.removeComponent('itemPickup');
     }
   }
 

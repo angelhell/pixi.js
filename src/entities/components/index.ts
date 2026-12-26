@@ -123,7 +123,13 @@ export interface ParticleEmitterComponent extends BaseComponent {
 }
 
 export type TriggerMode = 'enter' | 'stay' | 'exit' | 'interact';
-export type TriggerAction = 'toggle_door' | 'open_door' | 'close_door' | 'awaken_shrine' | 'emit_burst';
+export type TriggerAction =
+  | 'toggle_door'
+  | 'open_door'
+  | 'close_door'
+  | 'awaken_shrine'
+  | 'emit_burst'
+  | 'teleport';
 
 export interface TriggerVolumeComponent extends BaseComponent {
   readonly type: 'triggerVolume';
@@ -142,6 +148,12 @@ export interface TriggerVolumeComponent extends BaseComponent {
   cooldown: number;
   prompt: string;
   color: number;
+  /** Portal destination configuration (used when action === 'teleport') */
+  portalTargetX: number;
+  portalTargetY: number;
+  portalUseEntityTarget: boolean;
+  portalOffsetX: number;
+  portalOffsetY: number;
   /** Runtime tracking state (not serialized as active trigger) */
   isPlayerInside: boolean;
   triggeredCount: number;
@@ -165,6 +177,38 @@ export interface DoorComponent extends BaseComponent {
   currentProgress: number;
   baseZ: number | null;
   baseAlpha: number | null;
+}
+
+export type InventoryItemCategory = 'key' | 'weapon' | 'consumable' | 'relic';
+export type InventoryEquipSlot = 'weapon' | 'key' | 'relic';
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  category: InventoryItemCategory;
+  iconKey: string;
+  quantity: number;
+  description: string;
+  color: number;
+}
+
+export interface InventoryState {
+  items: InventoryItem[];
+  equipped: Record<InventoryEquipSlot, string | null>;
+}
+
+export interface ItemPickupComponent extends BaseComponent {
+  readonly type: 'itemPickup';
+  itemId: string;
+  name: string;
+  category: InventoryItemCategory;
+  iconKey: string;
+  quantity: number;
+  description: string;
+  color: number;
+  radius: number;
+  autoPickup: boolean;
+  collected: boolean;
 }
 
 export type ParticlePresetConfig = Omit<ParticleEmitterComponent, 'type' | 'emitterId' | 'preset' | 'enabled' | 'offsetX' | 'offsetY'>;
@@ -390,6 +434,11 @@ export function createTriggerVolume(
     cooldown: options.cooldown ?? 0.35,
     prompt: options.prompt ?? 'Activate Trigger [E]',
     color: options.color ?? 0x38bdf8,
+    portalTargetX: options.portalTargetX ?? 1056,
+    portalTargetY: options.portalTargetY ?? 720,
+    portalUseEntityTarget: options.portalUseEntityTarget ?? false,
+    portalOffsetX: options.portalOffsetX ?? 0,
+    portalOffsetY: options.portalOffsetY ?? 0,
     isPlayerInside: false,
     triggeredCount: 0,
     lastTriggeredAt: -10,
@@ -415,5 +464,52 @@ export function createDoor(
     currentProgress: open ? 1 : 0,
     baseZ: null,
     baseAlpha: null,
+  };
+}
+
+export function createEmptyInventoryState(): InventoryState {
+  return {
+    items: [],
+    equipped: {
+      weapon: null,
+      key: null,
+      relic: null,
+    },
+  };
+}
+
+export function createItemPickup(
+  options: Pick<ItemPickupComponent, 'itemId' | 'name'> &
+    Partial<Omit<ItemPickupComponent, 'type' | 'itemId' | 'name'>>
+): ItemPickupComponent {
+  const category = options.category ?? 'relic';
+  const defaultIcon =
+    category === 'key'
+      ? 'item_key_gold'
+      : category === 'weapon'
+      ? 'item_blade_moon'
+      : category === 'consumable'
+      ? 'item_potion_elixir'
+      : 'item_relic_charm';
+  const defaultColor =
+    category === 'key'
+      ? 0xfbbf24
+      : category === 'weapon'
+      ? 0x38bdf8
+      : category === 'consumable'
+      ? 0x34d399
+      : 0xc084fc;
+  return {
+    type: 'itemPickup',
+    itemId: options.itemId,
+    name: options.name,
+    category,
+    iconKey: options.iconKey ?? defaultIcon,
+    quantity: Math.max(1, Math.floor(options.quantity ?? 1)),
+    description: options.description ?? 'A useful item found in the sanctuary.',
+    color: options.color ?? defaultColor,
+    radius: options.radius ?? 56,
+    autoPickup: options.autoPickup ?? true,
+    collected: options.collected ?? false,
   };
 }

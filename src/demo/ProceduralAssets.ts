@@ -98,6 +98,19 @@ export async function generateProceduralDemoAssets(assets: AssetManager): Promis
     state: 'open',
   });
 
+  assets.registerGeneratedTexture('item_key_gold', createItemKeyCanvas(64, 64), 'items', {
+    category: 'key',
+  });
+  assets.registerGeneratedTexture('item_blade_moon', createItemBladeCanvas(64, 64), 'items', {
+    category: 'weapon',
+  });
+  assets.registerGeneratedTexture('item_potion_elixir', createItemPotionCanvas(64, 64), 'items', {
+    category: 'consumable',
+  });
+  assets.registerGeneratedTexture('item_relic_charm', createItemRelicCanvas(64, 64), 'items', {
+    category: 'relic',
+  });
+
   const [mossImg, cobbleImg, runicImg, waterImg] = await Promise.all([
     loadImageSafe(mossGroundUrl),
     loadImageSafe(cobbleGroundUrl),
@@ -1020,5 +1033,205 @@ function createParallaxTreeLineCanvas(w: number, h: number): HTMLCanvasElement {
     ctx.closePath();
     ctx.fill();
   }
+  return canvas;
+}
+
+function createItemKeyCanvas(w: number, h: number): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+
+  const glow = ctx.createRadialGradient(cx, cy - 2, 2, cx, cy - 2, 26);
+  glow.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
+  glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 2, 26, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-Math.PI * 0.25);
+
+  // Key shaft
+  const metal = ctx.createLinearGradient(-16, -6, 18, 6);
+  metal.addColorStop(0, '#fef08a');
+  metal.addColorStop(0.5, '#f59e0b');
+  metal.addColorStop(1, '#b45309');
+  ctx.fillStyle = metal;
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 2;
+
+  ctx.fillRect(-4, -3, 24, 6);
+  ctx.strokeRect(-4, -3, 24, 6);
+
+  // Teeth
+  ctx.fillRect(10, 3, 4, 7);
+  ctx.strokeRect(10, 3, 4, 7);
+  ctx.fillRect(16, 3, 4, 9);
+  ctx.strokeRect(16, 3, 4, 9);
+
+  // Ornate bow ring
+  ctx.beginPath();
+  ctx.arc(-11, 0, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(-11, 0, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#fde68a';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.restore();
+  return canvas;
+}
+
+function createItemBladeCanvas(w: number, h: number): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+
+  const glow = ctx.createRadialGradient(cx, cy - 2, 2, cx, cy - 2, 27);
+  glow.addColorStop(0, 'rgba(56, 189, 248, 0.52)');
+  glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 2, 27, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(cx, cy + 2);
+  ctx.rotate(Math.PI * 0.25);
+
+  // Blade
+  const blade = ctx.createLinearGradient(-5, -24, 5, 4);
+  blade.addColorStop(0, '#f0f9ff');
+  blade.addColorStop(0.5, '#7dd3fc');
+  blade.addColorStop(1, '#0284c7');
+  ctx.fillStyle = blade;
+  ctx.strokeStyle = '#082f49';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(0, -25);
+  ctx.lineTo(5.5, -14);
+  ctx.lineTo(4.5, 4);
+  ctx.lineTo(-4.5, 4);
+  ctx.lineTo(-5.5, -14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Crossguard
+  ctx.fillStyle = '#fbbf24';
+  ctx.fillRect(-10, 4, 20, 4.5);
+  ctx.strokeStyle = '#451a03';
+  ctx.strokeRect(-10, 4, 20, 4.5);
+
+  // Hilt & pommel
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(-2.8, 8.5, 5.6, 10);
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath();
+  ctx.arc(0, 20, 3.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+  return canvas;
+}
+
+function createItemPotionCanvas(w: number, h: number): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  const cx = w * 0.5;
+  const cy = h * 0.5 + 3;
+
+  const glow = ctx.createRadialGradient(cx, cy + 2, 2, cx, cy + 2, 25);
+  glow.addColorStop(0, 'rgba(52, 211, 153, 0.52)');
+  glow.addColorStop(1, 'rgba(52, 211, 153, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 2, 25, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Glass bottle neck
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.8;
+  ctx.fillRect(cx - 5, cy - 18, 10, 10);
+  ctx.strokeRect(cx - 5, cy - 18, 10, 10);
+
+  // Cork
+  ctx.fillStyle = '#b45309';
+  ctx.fillRect(cx - 4.5, cy - 23, 9, 5.5);
+  ctx.strokeRect(cx - 4.5, cy - 23, 9, 5.5);
+
+  // Flask bulb
+  const liquid = ctx.createLinearGradient(cx - 12, cy - 4, cx + 12, cy + 16);
+  liquid.addColorStop(0, '#a7f3d0');
+  liquid.addColorStop(0.5, '#10b981');
+  liquid.addColorStop(1, '#047857');
+  ctx.fillStyle = liquid;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 3, 13.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glass specular highlight
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.beginPath();
+  ctx.ellipse(cx - 5, cy - 1, 3.2, 6, -0.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  return canvas;
+}
+
+function createItemRelicCanvas(w: number, h: number): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+
+  const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 27);
+  glow.addColorStop(0, 'rgba(192, 132, 252, 0.58)');
+  glow.addColorStop(1, 'rgba(192, 132, 252, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 27, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Outer brass ring
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Diamond gem core
+  const gem = ctx.createLinearGradient(cx - 10, cy - 14, cx + 10, cy + 14);
+  gem.addColorStop(0, '#f3e8ff');
+  gem.addColorStop(0.5, '#a855f7');
+  gem.addColorStop(1, '#581c87');
+  ctx.fillStyle = gem;
+  ctx.strokeStyle = '#3b0764';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 13);
+  ctx.lineTo(cx + 10, cy);
+  ctx.lineTo(cx, cy + 13);
+  ctx.lineTo(cx - 10, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 9);
+  ctx.lineTo(cx + 4, cy - 1);
+  ctx.lineTo(cx, cy - 2);
+  ctx.lineTo(cx - 4, cy - 1);
+  ctx.closePath();
+  ctx.fill();
+
   return canvas;
 }

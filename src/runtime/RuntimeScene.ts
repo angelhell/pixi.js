@@ -25,6 +25,8 @@ import { IRenderBackend } from '../rendering/Renderer';
 import { RenderLayerId } from '../rendering/RenderLayers';
 import { hydrateEntity, SerializedScene, serializeEntity } from '../world/SceneSerializer';
 import { World } from '../world/World';
+import { InventorySystem } from './InventorySystem';
+import { QuestSystem } from './QuestSystem';
 
 export interface RuntimeServices {
   engine: Engine;
@@ -40,6 +42,8 @@ export interface RuntimeServices {
   movementSystem: MovementSystem;
   physicsSync: PhysicsSyncSystem;
   renderSync: RenderSyncSystem;
+  inventory?: InventorySystem;
+  quests?: QuestSystem;
   onObjectiveProgress?: (activated: number, total: number, lastMessage?: string) => void;
 }
 
@@ -228,6 +232,8 @@ export class RuntimeScene {
 
     physicsSync.syncBodiesFromEntities();
     renderSync.sync();
+    services.inventory?.loadState(sceneData.inventory);
+    services.quests?.loadState(sceneData.quests);
     services.onObjectiveProgress?.(this.activatedShrines.size, this.totalShrines);
 
     if (options.playable && sceneData.ambientTrack) {
@@ -321,6 +327,8 @@ export class RuntimeScene {
       },
       layerVisibility,
       entities: entities.getAll().map((e) => serializeEntity(e)),
+      inventory: services.inventory ? services.inventory.getState() : this.activeData.inventory,
+      quests: services.quests ? services.quests.getState() : this.activeData.quests,
     };
   }
 
@@ -358,6 +366,11 @@ export class RuntimeScene {
     }
     services.world.cameraController.effects.addShake(0.45);
     services.audio.play('shrine_activate');
+    services.quests?.recordEvent({
+      type: 'shrine_awaken',
+      targetName: shrine.name,
+      entityId: shrine.id,
+    });
     services.onObjectiveProgress?.(
       this.activatedShrines.size,
       this.totalShrines,

@@ -5,6 +5,7 @@ import { ProjectionMode } from '../core/EngineConfig';
 import { CollisionLayerName } from '../physics/CollisionLayers';
 import { ColorGradePreset } from '../rendering/Filters/ColorGradingFilter';
 import { RenderLayerId } from '../rendering/RenderLayers';
+import { QuestLogState } from '../runtime/QuestSystem';
 import {
   AnimationComponent,
   ColliderComponent,
@@ -12,6 +13,7 @@ import {
   createDepth,
   createDoor,
   createInteraction,
+  createItemPickup,
   createLightEmitter,
   createMovement,
   createParticleEmitter,
@@ -22,6 +24,9 @@ import {
   DoorAnimationStyle,
   DoorComponent,
   InteractionComponent,
+  InventoryEquipSlot,
+  InventoryItemCategory,
+  ItemPickupComponent,
   LightEmitterComponent,
   MovementComponent,
   ParticleEmitterComponent,
@@ -148,6 +153,11 @@ export interface SerializedTriggerVolume {
   cooldown: number;
   prompt: string;
   color: number;
+  portalTargetX?: number;
+  portalTargetY?: number;
+  portalUseEntityTarget?: boolean;
+  portalOffsetX?: number;
+  portalOffsetY?: number;
 }
 
 export interface SerializedDoor {
@@ -160,6 +170,34 @@ export interface SerializedDoor {
   animationStyle: DoorAnimationStyle;
   openOffsetZ: number;
   speed: number;
+}
+
+export interface SerializedItemPickup {
+  itemId: string;
+  name: string;
+  category: InventoryItemCategory;
+  iconKey: string;
+  quantity: number;
+  description: string;
+  color: number;
+  radius: number;
+  autoPickup: boolean;
+  collected?: boolean;
+}
+
+export interface SerializedInventoryItem {
+  id: string;
+  name: string;
+  category: InventoryItemCategory;
+  iconKey: string;
+  quantity: number;
+  description: string;
+  color: number;
+}
+
+export interface SerializedInventoryState {
+  items: SerializedInventoryItem[];
+  equipped: Record<InventoryEquipSlot, string | null>;
 }
 
 export interface SerializedEntity {
@@ -179,6 +217,7 @@ export interface SerializedEntity {
   particleEmitter?: SerializedParticleEmitter;
   triggerVolume?: SerializedTriggerVolume;
   door?: SerializedDoor;
+  itemPickup?: SerializedItemPickup;
   movement?: SerializedMovement;
   interaction?: SerializedInteraction;
   animation?: SerializedAnimation;
@@ -263,6 +302,8 @@ export interface SerializedScene {
   layerVisibility: Partial<Record<RenderLayerId, boolean>>;
   entities: SerializedEntity[];
   timeline?: SceneTimelineData;
+  inventory?: SerializedInventoryState;
+  quests?: QuestLogState;
 }
 
 export interface ForgeProject {
@@ -294,6 +335,7 @@ export function serializeEntity(entity: Entity): SerializedEntity {
   const emitter = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
   const trigger = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
   const door = entity.getComponent<DoorComponent>('door');
+  const pickup = entity.getComponent<ItemPickupComponent>('itemPickup');
   const move = entity.getComponent<MovementComponent>('movement');
   const interact = entity.getComponent<InteractionComponent>('interaction');
   const anim = entity.getComponent<AnimationComponent>('animation');
@@ -419,6 +461,11 @@ export function serializeEntity(entity: Entity): SerializedEntity {
           cooldown: trigger.cooldown,
           prompt: trigger.prompt,
           color: trigger.color,
+          portalTargetX: trigger.portalTargetX,
+          portalTargetY: trigger.portalTargetY,
+          portalUseEntityTarget: trigger.portalUseEntityTarget,
+          portalOffsetX: trigger.portalOffsetX,
+          portalOffsetY: trigger.portalOffsetY,
         }
       : undefined,
     door: door
@@ -432,6 +479,20 @@ export function serializeEntity(entity: Entity): SerializedEntity {
           animationStyle: door.animationStyle,
           openOffsetZ: door.openOffsetZ,
           speed: door.speed,
+        }
+      : undefined,
+    itemPickup: pickup
+      ? {
+          itemId: pickup.itemId,
+          name: pickup.name,
+          category: pickup.category,
+          iconKey: pickup.iconKey,
+          quantity: pickup.quantity,
+          description: pickup.description,
+          color: pickup.color,
+          radius: pickup.radius,
+          autoPickup: pickup.autoPickup,
+          collected: pickup.collected,
         }
       : undefined,
     movement: move
@@ -525,6 +586,9 @@ export function hydrateEntity(
         doorId: `${data.door.doorId}_${entity.id}`,
       })
     );
+  }
+  if (data.itemPickup) {
+    entity.addComponent(createItemPickup(data.itemPickup));
   }
   if (data.movement) {
     entity.addComponent(createMovement(data.movement));

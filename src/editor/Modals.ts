@@ -2,12 +2,21 @@ import { buildDefaultForgeProject } from '../demo/DefaultProject';
 import { ForgeProject } from '../world/SceneSerializer';
 import { TiledMapJSON } from '../world/TiledLoader';
 import { EditorStore } from './EditorStore';
+import { SaveSlotsModal } from './SaveSlotsModal';
 
 export class EditorModals {
+  private readonly saveSlotsModal: SaveSlotsModal;
+
   constructor(
     private readonly modalHost: HTMLElement,
     private readonly store: EditorStore
-  ) {}
+  ) {
+    this.saveSlotsModal = new SaveSlotsModal(this.modalHost, this.store, () => this.close());
+  }
+
+  openSaveSlotsModal(): void {
+    this.saveSlotsModal.open();
+  }
 
   close(): void {
     this.modalHost.classList.add('hidden');

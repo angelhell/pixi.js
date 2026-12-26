@@ -36,4 +36,5 @@ export const ICONS = {
   upload: svg('<path d="M8 10V3M5 5.5L8 2.5L11 5.5"/><path d="M3 11V13.5H13V11"/>'),
   volume: svg('<path d="M3 6.5H5.5L9 3.5V12.5L5.5 9.5H3V6.5Z"/><path d="M11.5 5.5A3.5 3.5 0 0 1 11.5 10.5"/>'),
   chevronUp: svg('<path d="M4 10L8 6L12 10"/>', 12),
+  slots: svg('<rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/><path d="M5 4.5H5.5M5 11.5H5.5"/>'),
 };

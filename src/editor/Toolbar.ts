@@ -3,6 +3,7 @@ import { ICONS } from './icons';
 
 export interface ToolbarCallbacks {
   onOpenProjectModal: () => void;
+  onOpenSaveSlotsModal: () => void;
   onNewSceneModal: () => void;
   onExportJsonModal: () => void;
   onImportJsonModal: () => void;
@@ -76,6 +77,7 @@ export class Toolbar {
         </div>
 
         ${this.renderDropdown('file', 'File', [
+          { label: 'Save Slots Manager...', action: 'open-save-slots', shortcut: 'Ctrl+Shift+S' },
           { label: 'Open / Manage Projects...', action: 'open-project', shortcut: '' },
           { label: 'New Scene...', action: 'new-scene', shortcut: '' },
           { sep: true },
@@ -131,7 +133,8 @@ export class Toolbar {
         <button class="pf-btn" data-tb="redo" title="Redo (${this.store.history.getRedoLabel() ?? 'Nothing'})" ${
       this.store.history.canRedo() ? '' : 'disabled'
     }>${ICONS.redo}</button>
-        <button class="pf-btn pf-btn-surface" data-tb="save" title="Save Project (Ctrl+S)">${ICONS.save}<span>Save</span></button>
+        <button class="pf-btn pf-btn-surface !px-2" data-tb="save" title="Save Project (Ctrl+S)">${ICONS.save}<span>Save</span></button>
+        <button class="pf-btn pf-btn-surface !px-2" data-tb="open-save-slots" title="Scene Save Slots Manager (Ctrl+Shift+S)">${ICONS.slots}<span>Slots</span></button>
 
         <div class="pf-divider-v"></div>
 
@@ -164,7 +167,7 @@ export class Toolbar {
 
         <div class="pf-divider-v"></div>
 
-        <select class="pf-select !w-[144px] !h-[24px]" data-tb-scene title="Active Scene">
+        <select class="pf-select !w-[132px] !h-[24px]" data-tb-scene title="Active Scene">
           ${project.scenes
             .map(
               (s) =>
@@ -184,7 +187,7 @@ export class Toolbar {
         }
 
         <div class="pf-divider-v"></div>
-        <span class="pf-num text-[11px] text-[var(--pf-text-dim)] px-1" data-tb-perf>60 FPS · 0 ENT</span>
+        <span class="pf-num text-[11px] text-[var(--pf-text-dim)] px-1 whitespace-nowrap shrink-0" data-tb-perf>60 FPS · 0 ENT</span>
       </div>
     `;
 
@@ -240,6 +243,9 @@ export class Toolbar {
     }
 
     switch (action) {
+      case 'open-save-slots':
+        this.callbacks.onOpenSaveSlotsModal();
+        break;
       case 'open-project':
         this.callbacks.onOpenProjectModal();
         break;

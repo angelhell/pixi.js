@@ -1,5 +1,5 @@
 import { Entity } from '../entities/Entity';
-import { LightEmitterComponent, TransformComponent } from '../entities/components';
+import { LightEmitterComponent, TransformComponent, TriggerVolumeComponent } from '../entities/components';
 import { RenderLayerId } from '../rendering/RenderLayers';
 import { serializeEntity } from '../world/SceneSerializer';
 import { EditorStore, EntityTemplateKind } from './EditorStore';
@@ -109,7 +109,9 @@ export class SceneHierarchy {
                   ${this.createMenuItem('light', 'Point Lantern Light')}
                   ${this.createMenuItem('emitter', 'Particle FX Emitter')}
                   ${this.createMenuItem('trigger', 'Trigger Volume')}
+                  ${this.createMenuItem('portal', 'Portal Teleporter')}
                   ${this.createMenuItem('door', 'Interactive Door')}
+                  ${this.createMenuItem('item', 'Pickup Item')}
                   ${this.createMenuItem('shrine', 'Interactive Shrine')}
                   ${this.createMenuItem('tree', 'Elder Tree')}
                   ${this.createMenuItem('pillar', 'Stone Pillar')}
@@ -501,7 +503,9 @@ export class SceneHierarchy {
     const hasLight = ent.hasComponent('lightEmitter');
     const hasFx = ent.hasComponent('particleEmitter');
     const hasTrigger = ent.hasComponent('triggerVolume');
+    const isPortal = ent.getComponent<TriggerVolumeComponent>('triggerVolume')?.action === 'teleport';
     const hasDoor = ent.hasComponent('door');
+    const hasItem = ent.hasComponent('itemPickup');
     const icon = hasLight ? ICONS.light : ICONS.entity;
     const isRenaming = this.renamingId === ent.id;
     const tr = ent.getComponent<TransformComponent>('transform');
@@ -520,7 +524,7 @@ export class SceneHierarchy {
                 }</button>`
               : `<span class="w-3 shrink-0"></span>`
           }
-          <span class="${light ? 'text-amber-400' : hasFx ? 'text-teal-400' : hasTrigger ? 'text-sky-400' : hasDoor ? 'text-amber-300' : 'text-blue-400'} shrink-0">${icon}</span>
+          <span class="${isPortal ? 'text-purple-400' : hasItem ? 'text-emerald-400' : light ? 'text-amber-400' : hasFx ? 'text-teal-400' : hasTrigger ? 'text-sky-400' : hasDoor ? 'text-amber-300' : 'text-blue-400'} shrink-0">${icon}</span>
           ${
             isRenaming
               ? `<input class="pf-input !h-[19px]" type="text" value="${escapeAttr(ent.name)}" data-rename-input />`
@@ -532,13 +536,20 @@ export class SceneHierarchy {
               : ''
           }
           ${
-            hasTrigger
+            isPortal
+              ? `<span class="text-[9px] font-mono text-purple-400/90 shrink-0 ml-0.5" title="Portal Teleporter">PRT</span>`
+              : hasTrigger
               ? `<span class="text-[9px] font-mono text-sky-400/90 shrink-0 ml-0.5" title="Has Trigger Volume">TRG</span>`
               : ''
           }
           ${
             hasDoor
               ? `<span class="text-[9px] font-mono text-amber-400/90 shrink-0 ml-0.5" title="Interactive Door">DOOR</span>`
+              : ''
+          }
+          ${
+            hasItem
+              ? `<span class="text-[9px] font-mono text-emerald-400/90 shrink-0 ml-0.5" title="Collectible Inventory Item">ITEM</span>`
               : ''
           }
         </div>
