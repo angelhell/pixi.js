@@ -5,14 +5,18 @@ import {
   AnimationComponent,
   createCollider,
   createDepth,
+  createDoor,
   createLightEmitter,
   createParticleEmitter,
   createSprite,
   createTransform,
+  createTriggerVolume,
+  DoorComponent,
   LightEmitterComponent,
   ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
+  TriggerVolumeComponent,
 } from '../entities/components';
 import { Entity } from '../entities/Entity';
 import { PlayController } from '../runtime/PlayController';
@@ -34,7 +38,17 @@ import { ConsoleService } from './Console';
 export type EditorTool = 'select' | 'move' | 'rotate' | 'scale' | 'tile';
 export type ViewportDisplayMode = 'shaded' | 'wireframe' | 'depth';
 export type BottomDockTab = 'assets' | 'animation' | 'timeline' | 'lighting' | 'console' | 'diagnostics' | 'scene';
-export type EntityTemplateKind = 'sprite' | 'light' | 'shrine' | 'collider' | 'tree' | 'pillar' | 'emitter' | 'empty';
+export type EntityTemplateKind =
+  | 'sprite'
+  | 'light'
+  | 'shrine'
+  | 'collider'
+  | 'tree'
+  | 'pillar'
+  | 'emitter'
+  | 'trigger'
+  | 'door'
+  | 'empty';
 
 export interface MissingAssetRef {
   entityId: number;
@@ -611,6 +625,71 @@ export class EditorStore {
               offsetY: 0,
             }),
           };
+        case 'trigger':
+          return {
+            id: 0,
+            name: `TriggerZone_${uid}`,
+            tag: 'trigger',
+            folder: 'Interactive',
+            parentId: null,
+            active: true,
+            visible: true,
+            locked: false,
+            transform: createTransform(x, y, 0, 1, 1, 0),
+            triggerVolume: createTriggerVolume({
+              triggerId: `trg_${uid}`,
+              shape: 'rect',
+              width: 112,
+              height: 72,
+              mode: 'enter',
+              action: 'toggle_door',
+              prompt: 'Activate Gate [E]',
+              color: 0x38bdf8,
+            }),
+          };
+        case 'door':
+          return {
+            id: 0,
+            name: `SanctumDoor_${uid}`,
+            tag: 'door',
+            folder: 'Interactive',
+            parentId: null,
+            active: true,
+            visible: true,
+            locked: false,
+            transform: createTransform(x, y, 0, 1.05, 1.05, 0),
+            depth: createDepth({ offset: 3, perspectiveScale: true, castShadow: true, shadowRadiusX: 36, shadowRadiusY: 10 }),
+            sprite: createSprite(textureKeyOverride ?? 'door_closed', { anchorX: 0.5, anchorY: 0.9 }),
+            collider: createCollider({
+              bodyId: `door_${uid}`,
+              shape: 'rect',
+              width: 82,
+              height: 26,
+              radius: 30,
+              offsetX: 0,
+              offsetY: -8,
+              isStatic: true,
+              isSensor: false,
+              layer: 'WORLD_STATIC',
+            }),
+            lightEmitter: createLightEmitter({
+              lightId: `door_rune_${uid}`,
+              color: 0xf59e0b,
+              radius: 135,
+              intensity: 0.42,
+              offsetY: -56,
+              flickerSpeed: 2.8,
+              flickerAmount: 0.08,
+            }),
+            door: createDoor({
+              doorId: `door_${uid}`,
+              closedTextureKey: 'door_closed',
+              openTextureKey: 'door_open',
+              animationStyle: 'slide_up',
+              openOffsetZ: 72,
+              speed: 4.5,
+            }),
+          };
         case 'shrine':
           return {
             id: 0,
@@ -945,6 +1024,41 @@ export class EditorStore {
       );
     } else if (emitter && !data.particleEmitter) {
       entity.removeComponent('particleEmitter');
+    }
+
+    const trigger = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
+    if (trigger && data.triggerVolume) {
+      const keepTriggerId = trigger.triggerId;
+      Object.assign(trigger, data.triggerVolume);
+      trigger.triggerId = keepTriggerId;
+    } else if (!trigger && data.triggerVolume) {
+      entity.addComponent(
+        createTriggerVolume({
+          ...data.triggerVolume,
+          triggerId: `${data.triggerVolume.triggerId}_${entity.id}`,
+        })
+      );
+    } else if (trigger && !data.triggerVolume) {
+      entity.removeComponent('triggerVolume');
+    }
+
+    const door = entity.getComponent<DoorComponent>('door');
+    if (door && data.door) {
+      const keepDoorId = door.doorId;
+      Object.assign(door, data.door);
+      door.doorId = keepDoorId;
+      door.currentProgress = door.open ? 1 : 0;
+      door.baseZ = null;
+      door.baseAlpha = null;
+    } else if (!door && data.door) {
+      entity.addComponent(
+        createDoor({
+          ...data.door,
+          doorId: `${data.door.doorId}_${entity.id}`,
+        })
+      );
+    } else if (door && !data.door) {
+      entity.removeComponent('door');
     }
   }
 

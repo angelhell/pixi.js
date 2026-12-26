@@ -122,6 +122,51 @@ export interface ParticleEmitterComponent extends BaseComponent {
   blendMode: 'add' | 'normal';
 }
 
+export type TriggerMode = 'enter' | 'stay' | 'exit' | 'interact';
+export type TriggerAction = 'toggle_door' | 'open_door' | 'close_door' | 'awaken_shrine' | 'emit_burst';
+
+export interface TriggerVolumeComponent extends BaseComponent {
+  readonly type: 'triggerVolume';
+  triggerId: string;
+  enabled: boolean;
+  shape: 'rect' | 'circle';
+  width: number;
+  height: number;
+  radius: number;
+  offsetX: number;
+  offsetY: number;
+  mode: TriggerMode;
+  action: TriggerAction;
+  targetEntityId: number | null;
+  once: boolean;
+  cooldown: number;
+  prompt: string;
+  color: number;
+  /** Runtime tracking state (not serialized as active trigger) */
+  isPlayerInside: boolean;
+  triggeredCount: number;
+  lastTriggeredAt: number;
+}
+
+export type DoorAnimationStyle = 'slide_up' | 'fade' | 'swap';
+
+export interface DoorComponent extends BaseComponent {
+  readonly type: 'door';
+  doorId: string;
+  open: boolean;
+  locked: boolean;
+  closedTextureKey: string;
+  openTextureKey: string;
+  openSound: string;
+  animationStyle: DoorAnimationStyle;
+  openOffsetZ: number;
+  speed: number;
+  /** Runtime animation state */
+  currentProgress: number;
+  baseZ: number | null;
+  baseAlpha: number | null;
+}
+
 export type ParticlePresetConfig = Omit<ParticleEmitterComponent, 'type' | 'emitterId' | 'preset' | 'enabled' | 'offsetX' | 'offsetY'>;
 
 export const PARTICLE_EMITTER_PRESETS: Record<Exclude<ParticleEmitterPreset, 'custom'>, ParticlePresetConfig> = {
@@ -321,5 +366,54 @@ export function createParticleEmitter(
     offsetX: options.offsetX ?? 0,
     offsetY: options.offsetY ?? -46,
     blendMode: options.blendMode ?? base.blendMode,
+  };
+}
+
+export function createTriggerVolume(
+  options: Pick<TriggerVolumeComponent, 'triggerId'> &
+    Partial<Omit<TriggerVolumeComponent, 'type' | 'triggerId'>>
+): TriggerVolumeComponent {
+  return {
+    type: 'triggerVolume',
+    triggerId: options.triggerId,
+    enabled: options.enabled ?? true,
+    shape: options.shape ?? 'rect',
+    width: options.width ?? 112,
+    height: options.height ?? 72,
+    radius: options.radius ?? 56,
+    offsetX: options.offsetX ?? 0,
+    offsetY: options.offsetY ?? 0,
+    mode: options.mode ?? 'enter',
+    action: options.action ?? 'toggle_door',
+    targetEntityId: options.targetEntityId ?? null,
+    once: options.once ?? false,
+    cooldown: options.cooldown ?? 0.35,
+    prompt: options.prompt ?? 'Activate Trigger [E]',
+    color: options.color ?? 0x38bdf8,
+    isPlayerInside: false,
+    triggeredCount: 0,
+    lastTriggeredAt: -10,
+  };
+}
+
+export function createDoor(
+  options: Pick<DoorComponent, 'doorId'> &
+    Partial<Omit<DoorComponent, 'type' | 'doorId'>>
+): DoorComponent {
+  const open = options.open ?? false;
+  return {
+    type: 'door',
+    doorId: options.doorId,
+    open,
+    locked: options.locked ?? false,
+    closedTextureKey: options.closedTextureKey ?? 'door_closed',
+    openTextureKey: options.openTextureKey ?? 'door_open',
+    openSound: options.openSound ?? 'shrine_activate',
+    animationStyle: options.animationStyle ?? 'slide_up',
+    openOffsetZ: options.openOffsetZ ?? 72,
+    speed: options.speed ?? 4.5,
+    currentProgress: open ? 1 : 0,
+    baseZ: null,
+    baseAlpha: null,
   };
 }

@@ -7,7 +7,9 @@ export type ComponentType =
   | 'collider'
   | 'interaction'
   | 'lightEmitter'
-  | 'particleEmitter';
+  | 'particleEmitter'
+  | 'triggerVolume'
+  | 'door';
 
 export interface BaseComponent {
   readonly type: ComponentType;

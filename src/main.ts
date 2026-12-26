@@ -29,6 +29,7 @@ import { InteractionSystem } from './entities/systems/InteractionSystem';
 import { MovementSystem } from './entities/systems/MovementSystem';
 import { PhysicsSyncSystem } from './entities/systems/PhysicsSyncSystem';
 import { RenderSyncSystem } from './entities/systems/RenderSyncSystem';
+import { TriggerSystem } from './entities/systems/TriggerSystem';
 import { InputManager } from './input/InputManager';
 import { MatterPhysicsAdapter } from './physics/PhysicsAdapter';
 import { PhysicsWorld } from './physics/PhysicsWorld';
@@ -88,6 +89,16 @@ async function bootstrap(): Promise<void> {
   let editorViewport: Viewport | null = null;
   let toolbar: Toolbar | null = null;
   let hierarchy: SceneHierarchy | null = null;
+
+  const triggerSystem = new TriggerSystem(
+    entities,
+    input,
+    world.coordinates,
+    audio,
+    particles,
+    (msg) => runtimeOverlay?.showToast(msg),
+    engine.getQuality().maxParticles
+  );
 
   const services: RuntimeServices = {
     engine,
@@ -166,6 +177,7 @@ async function bootstrap(): Promise<void> {
   audio.setMuted(restoredSettings.audio.muted);
 
   playController.subscribe((st) => {
+    triggerSystem.reset();
     runtimeOverlay?.setVisible(st.mode === 'play', runtimeScene.getActiveSceneData());
     runtimeOverlay?.setPaused(st.playStatus === 'paused');
     if (st.mode === 'play') {
@@ -221,9 +233,17 @@ async function bootstrap(): Promise<void> {
 
         if (isPlaying) {
           interactionSystem.update(dt);
+          if (triggerSystem.update(dt, true)) {
+            physicsSync.syncBodiesFromEntities();
+          }
           animationSystem.update(dt);
           const nearest = interactionSystem.getNearest();
-          runtimeOverlay?.setPrompt(nearest ? nearest.interaction.prompt : null);
+          const trgPrompt = triggerSystem.getActivePrompt();
+          runtimeOverlay?.setPrompt(trgPrompt ? trgPrompt.prompt : nearest ? nearest.interaction.prompt : null);
+        } else {
+          if (triggerSystem.update(dt, false)) {
+            physicsSync.syncBodiesFromEntities();
+          }
         }
 
         store.evaluateTimeline(dt);

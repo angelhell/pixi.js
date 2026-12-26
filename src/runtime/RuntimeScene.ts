@@ -15,6 +15,7 @@ import {
   ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
+  TriggerVolumeComponent,
 } from '../entities/components';
 import { MovementSystem } from '../entities/systems/MovementSystem';
 import { PhysicsSyncSystem } from '../entities/systems/PhysicsSyncSystem';
@@ -147,8 +148,12 @@ export class RuntimeScene {
 
     // 6. Hydrate Entities & Wire Gameplay Interactions
     let playerEntity: Entity | null = null;
+    const idMap = new Map<number, number>();
+    const hydratedEntities: Entity[] = [];
     for (const sEntity of sceneData.entities) {
       const entity = hydrateEntity(sEntity, entities, assets);
+      idMap.set(sEntity.id, entity.id);
+      hydratedEntities.push(entity);
       if (entity.tag === 'player') {
         playerEntity = entity;
       }
@@ -175,6 +180,19 @@ export class RuntimeScene {
             services.onObjectiveProgress?.(this.activatedShrines.size, this.totalShrines, `Collected ${entity.name}`);
           };
         }
+      }
+    }
+
+    // Remap relational entity IDs (parent hierarchy & trigger volume targets)
+    for (const entity of hydratedEntities) {
+      if (entity.parentId !== null) {
+        const mappedParent = idMap.get(entity.parentId);
+        entity.parentId = mappedParent !== undefined ? mappedParent : null;
+      }
+      const trigger = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
+      if (trigger && trigger.targetEntityId !== null) {
+        const mappedTarget = idMap.get(trigger.targetEntityId);
+        trigger.targetEntityId = mappedTarget !== undefined ? mappedTarget : null;
       }
     }
 

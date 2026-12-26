@@ -1,9 +1,11 @@
 import {
   DepthComponent,
+  DoorComponent,
   LightEmitterComponent,
   ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
+  TriggerVolumeComponent,
 } from '../entities/components';
 import { Entity } from '../entities/Entity';
 import { serializeEntity, SerializedEntity } from '../world/SceneSerializer';
@@ -19,7 +21,9 @@ type GizmoHandle =
   | 'light-radius'
   | 'emitter-radius'
   | 'emitter-dir'
-  | 'emitter-offset';
+  | 'emitter-offset'
+  | 'trigger-size'
+  | 'trigger-offset';
 
 export class Viewport {
   private root: HTMLElement | null = null;
@@ -155,6 +159,8 @@ export class Viewport {
            <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--pf-text-muted)]">Place Here</div>
            <button class="pf-dropdown-item" data-vpctx="add-light"><span>Point Lantern Light</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-emitter"><span>Particle FX Emitter</span></button>
+           <button class="pf-dropdown-item" data-vpctx="add-trigger"><span>Trigger Volume</span></button>
+           <button class="pf-dropdown-item" data-vpctx="add-door"><span>Interactive Door</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-shrine"><span>Interactive Shrine</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-pillar"><span>Stone Pillar</span></button>
            <button class="pf-dropdown-item" data-vpctx="add-tree"><span>Elder Tree</span></button>
@@ -241,6 +247,12 @@ export class Viewport {
         break;
       case 'add-emitter':
         this.store.createEntityFromTemplate('emitter', worldPt.x, worldPt.y);
+        break;
+      case 'add-trigger':
+        this.store.createEntityFromTemplate('trigger', worldPt.x, worldPt.y);
+        break;
+      case 'add-door':
+        this.store.createEntityFromTemplate('door', worldPt.x, worldPt.y);
         break;
       case 'add-shrine':
         this.store.createEntityFromTemplate('shrine', worldPt.x, worldPt.y);
@@ -525,6 +537,34 @@ export class Viewport {
             em.offsetX = Math.max(-160, Math.min(160, Math.round(nx)));
             em.offsetY = Math.max(-200, Math.min(100, Math.round(ny)));
           }
+        } else if (this.gizmoDragging === 'trigger-size') {
+          const trg = ent.getComponent<TriggerVolumeComponent>('triggerVolume');
+          if (trg) {
+            const wt = this.store.services.entities.getWorldTransform(ent);
+            const tp = world.coordinates.worldToScreen(wt.x + trg.offsetX, wt.y + trg.offsetY, world.camera, wt.z);
+            const z = Math.max(0.1, world.camera.zoom);
+            if (trg.shape === 'circle') {
+              const rawR = Math.hypot(sx - tp.x, sy - tp.y) / z;
+              const snapped = this.store.isSnapEnabled() ? Math.round(rawR / 4) * 4 : Math.round(rawR);
+              trg.radius = Math.max(16, Math.min(320, snapped));
+            } else {
+              const rawW = (Math.abs(sx - tp.x) * 2) / z;
+              const rawH = (Math.abs(sy - tp.y) * 2) / z;
+              const snap = (v: number): number => (this.store.isSnapEnabled() ? Math.round(v / 8) * 8 : Math.round(v));
+              trg.width = Math.max(16, Math.min(640, snap(rawW)));
+              trg.height = Math.max(16, Math.min(640, snap(rawH)));
+            }
+          }
+        } else if (this.gizmoDragging === 'trigger-offset') {
+          const trg = ent.getComponent<TriggerVolumeComponent>('triggerVolume');
+          const initTrg = this.dragInitialEntity.triggerVolume;
+          if (trg && initTrg) {
+            const z = Math.max(0.1, world.camera.zoom);
+            const dxScreen = (sx - this.dragStartScreen.x) / z;
+            const dyScreen = (sy - this.dragStartScreen.y) / z;
+            trg.offsetX = Math.max(-320, Math.min(320, Math.round(initTrg.offsetX + dxScreen)));
+            trg.offsetY = Math.max(-320, Math.min(320, Math.round(initTrg.offsetY + dyScreen)));
+          }
         }
         this.store.services.renderSync.sync();
         this.store.services.physicsSync.syncBodiesFromEntities();
@@ -591,6 +631,46 @@ export class Viewport {
               pe.direction = finalEm.direction;
               pe.offsetX = finalEm.offsetX;
               pe.offsetY = finalEm.offsetY;
+            }
+          });
+        }
+      } else if (
+        (this.gizmoDragging === 'trigger-size' || this.gizmoDragging === 'trigger-offset') &&
+        this.dragInitialEntity
+      ) {
+        const ent = this.store.getSelectedEntity();
+        const trg = ent?.getComponent<TriggerVolumeComponent>('triggerVolume');
+        const initTrg = this.dragInitialEntity.triggerVolume;
+        if (
+          ent &&
+          trg &&
+          initTrg &&
+          (trg.width !== initTrg.width ||
+            trg.height !== initTrg.height ||
+            trg.radius !== initTrg.radius ||
+            trg.offsetX !== initTrg.offsetX ||
+            trg.offsetY !== initTrg.offsetY)
+        ) {
+          const finalTrg = {
+            width: trg.width,
+            height: trg.height,
+            radius: trg.radius,
+            offsetX: trg.offsetX,
+            offsetY: trg.offsetY,
+          };
+          const before = this.dragInitialEntity;
+          const label =
+            this.gizmoDragging === 'trigger-size'
+              ? `Resize ${ent.name} Trigger Bounds`
+              : `Move ${ent.name} Trigger Offset`;
+          this.store.commitEntitySnapshotChange(ent.id, label, before, (target) => {
+            const tv = target.getComponent<TriggerVolumeComponent>('triggerVolume');
+            if (tv) {
+              tv.width = finalTrg.width;
+              tv.height = finalTrg.height;
+              tv.radius = finalTrg.radius;
+              tv.offsetX = finalTrg.offsetX;
+              tv.offsetY = finalTrg.offsetY;
             }
           });
         }
@@ -698,6 +778,23 @@ export class Viewport {
         if (!best || z >= best.z) {
           best = { entity: ent, z };
         }
+        continue;
+      }
+
+      const trg = ent.getComponent<TriggerVolumeComponent>('triggerVolume');
+      if (trg && trg.enabled) {
+        const tp = world.coordinates.worldToScreen(wt.x + trg.offsetX, wt.y + trg.offsetY, world.camera, wt.z);
+        const insideTrg =
+          trg.shape === 'circle'
+            ? Math.hypot(sx - tp.x, sy - tp.y) <= Math.max(12, trg.radius * world.camera.zoom)
+            : Math.abs(sx - tp.x) <= Math.max(12, trg.width * 0.5 * world.camera.zoom) &&
+              Math.abs(sy - tp.y) <= Math.max(12, trg.height * 0.5 * world.camera.zoom);
+        if (insideTrg) {
+          const z = (pixiSpr?.zIndex ?? wt.y) - 10;
+          if (!best || z >= best.z) {
+            best = { entity: ent, z };
+          }
+        }
       }
     }
     return best?.entity ?? null;
@@ -734,6 +831,20 @@ export class Viewport {
       const lr = light.radius * world.camera.zoom * globalFalloff;
       if (Math.hypot(sx - (lp.x + lr), sy - lp.y) <= 10) {
         return 'light-radius';
+      }
+    }
+
+    const trg = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
+    if (trg && trg.enabled) {
+      const tp = world.coordinates.worldToScreen(wt.x + trg.offsetX, wt.y + trg.offsetY, world.camera, wt.z);
+      const z = world.camera.zoom;
+      const hx = trg.shape === 'circle' ? tp.x + trg.radius * z : tp.x + trg.width * 0.5 * z;
+      const hy = trg.shape === 'circle' ? tp.y : tp.y + trg.height * 0.5 * z;
+      if (Math.hypot(sx - hx, sy - hy) <= 11) {
+        return 'trigger-size';
+      }
+      if ((Math.abs(trg.offsetX) > 2 || Math.abs(trg.offsetY) > 2) && Math.hypot(sx - tp.x, sy - tp.y) <= 10) {
+        return 'trigger-offset';
       }
     }
 
@@ -777,6 +888,7 @@ export class Viewport {
 
     if (isPlay) {
       if (this.store.isCollidersVisible()) {
+        this.drawTriggerVolumes(ctx, null);
         this.drawColliders(ctx);
       }
       return;
@@ -796,9 +908,162 @@ export class Viewport {
     }
 
     const selected = this.store.getSelectedEntity();
+    this.drawTriggerVolumes(ctx, selected?.id ?? null);
     if (selected) {
       this.drawSelectionAndGizmo(ctx, selected);
     }
+  }
+
+  private drawTriggerVolumes(ctx: CanvasRenderingContext2D, selectedId: number | null): void {
+    const world = this.store.services.world;
+    const cam = world.camera;
+    const z = cam.zoom;
+    const triggers = this.store.services.entities.query('transform', 'triggerVolume');
+    if (triggers.length === 0) return;
+
+    ctx.save();
+    for (const ent of triggers) {
+      if (!ent.visible) continue;
+      const trg = ent.getComponent<TriggerVolumeComponent>('triggerVolume');
+      if (!trg) continue;
+      const wt = this.store.services.entities.getWorldTransform(ent);
+      const center = world.coordinates.worldToScreen(wt.x + trg.offsetX, wt.y + trg.offsetY, cam, wt.z);
+      const pivot = world.coordinates.worldToScreen(wt.x, wt.y, cam, wt.z);
+      const isSelected = ent.id === selectedId;
+      const hex = `#${(trg.color >>> 0).toString(16).padStart(6, '0').slice(-6)}`;
+      const rgb = hexToRgb(hex);
+
+      ctx.globalAlpha = trg.enabled ? 1 : 0.45;
+      ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isSelected ? 0.16 : 0.08})`;
+      ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isSelected ? 0.92 : 0.55})`;
+      ctx.lineWidth = isSelected ? 1.8 : 1.2;
+      ctx.setLineDash(isSelected ? [6, 3] : [4, 4]);
+
+      if (trg.shape === 'circle') {
+        const r = Math.max(8, trg.radius * z);
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        const rw = Math.max(16, trg.width * z);
+        const rh = Math.max(16, trg.height * z);
+        ctx.fillRect(center.x - rw * 0.5, center.y - rh * 0.5, rw, rh);
+        ctx.strokeRect(center.x - rw * 0.5, center.y - rh * 0.5, rw, rh);
+      }
+      ctx.setLineDash([]);
+
+      // Draw tether from pivot to trigger center when offset is non-zero
+      if (Math.abs(trg.offsetX) > 2 || Math.abs(trg.offsetY) > 2) {
+        ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.45)`;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(pivot.x, pivot.y);
+        ctx.lineTo(center.x, center.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Draw dashed link arrow to targetEntityId
+      if (trg.targetEntityId !== null) {
+        const target = this.store.services.entities.getEntity(trg.targetEntityId);
+        if (target && target.hasComponent('transform')) {
+          const tWt = this.store.services.entities.getWorldTransform(target);
+          const tp = world.coordinates.worldToScreen(tWt.x, tWt.y - 18, cam, tWt.z);
+          const isDoorTarget = target.hasComponent('door');
+          const doorOpen = target.getComponent<DoorComponent>('door')?.open ?? false;
+          const linkColor = isDoorTarget && doorOpen ? '#38bdf8' : '#f59e0b';
+
+          ctx.strokeStyle = linkColor;
+          ctx.lineWidth = isSelected ? 2 : 1.3;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(center.x, center.y);
+          ctx.lineTo(tp.x, tp.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Arrowhead pointing at target
+          const angle = Math.atan2(tp.y - center.y, tp.x - center.x);
+          const headLen = isSelected ? 9 : 7;
+          ctx.fillStyle = linkColor;
+          ctx.beginPath();
+          ctx.moveTo(tp.x, tp.y);
+          ctx.lineTo(tp.x - Math.cos(angle - 0.42) * headLen, tp.y - Math.sin(angle - 0.42) * headLen);
+          ctx.lineTo(tp.x - Math.cos(angle + 0.42) * headLen, tp.y - Math.sin(angle + 0.42) * headLen);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // Tiny mode tag label inside top edge of volume
+      const modeTag =
+        trg.mode === 'stay'
+          ? 'PLATE'
+          : trg.mode === 'interact'
+          ? '[E]'
+          : trg.mode === 'exit'
+          ? 'EXIT'
+          : 'ENTER';
+      const labelY =
+        trg.shape === 'circle'
+          ? center.y - Math.max(8, trg.radius * z) + 12
+          : center.y - Math.max(16, trg.height * z) * 0.5 + 12;
+      ctx.font = 'bold 9px JetBrains Mono, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isSelected ? 0.95 : 0.72})`;
+      ctx.fillText(modeTag, center.x, labelY);
+      ctx.textAlign = 'left';
+
+      // Interactive resize + offset handles when selected and unlocked
+      if (isSelected && !ent.locked && trg.enabled) {
+        const hx = trg.shape === 'circle' ? center.x + trg.radius * z : center.x + trg.width * 0.5 * z;
+        const hy = trg.shape === 'circle' ? center.y : center.y + trg.height * 0.5 * z;
+
+        ctx.fillStyle =
+          this.hoveredHandle === 'trigger-size' || this.gizmoDragging === 'trigger-size'
+            ? '#e0f2fe'
+            : hex;
+        ctx.fillRect(hx - 4.5, hy - 4.5, 9, 9);
+        ctx.strokeStyle = '#0d0f13';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hx - 4.5, hy - 4.5, 9, 9);
+
+        if (Math.abs(trg.offsetX) > 2 || Math.abs(trg.offsetY) > 2) {
+          ctx.save();
+          ctx.translate(center.x, center.y);
+          ctx.rotate(Math.PI * 0.25);
+          ctx.fillStyle =
+            this.hoveredHandle === 'trigger-offset' || this.gizmoDragging === 'trigger-offset'
+              ? '#e0f2fe'
+              : '#38bdf8';
+          ctx.fillRect(-4, -4, 8, 8);
+          ctx.strokeStyle = '#0d0f13';
+          ctx.strokeRect(-4, -4, 8, 8);
+          ctx.restore();
+        }
+
+        if (this.hoveredHandle === 'trigger-size' || this.gizmoDragging === 'trigger-size') {
+          ctx.font = '10px JetBrains Mono, monospace';
+          const text =
+            trg.shape === 'circle'
+              ? `TRG R:${Math.round(trg.radius)}px`
+              : `TRG ${Math.round(trg.width)}x${Math.round(trg.height)}`;
+          ctx.fillStyle = 'rgba(13, 15, 19, 0.88)';
+          ctx.fillRect(hx + 8, hy - 10, 92, 16);
+          ctx.fillStyle = '#bae6fd';
+          ctx.fillText(text, hx + 12, hy + 2);
+        } else if (this.hoveredHandle === 'trigger-offset' || this.gizmoDragging === 'trigger-offset') {
+          ctx.font = '10px JetBrains Mono, monospace';
+          ctx.fillStyle = 'rgba(13, 15, 19, 0.88)';
+          ctx.fillRect(center.x + 10, center.y - 22, 92, 16);
+          ctx.fillStyle = '#bae6fd';
+          ctx.fillText(`OFS:${Math.round(trg.offsetX)},${Math.round(trg.offsetY)}`, center.x + 14, center.y - 10);
+        }
+      }
+    }
+    ctx.restore();
   }
 
   private drawGrid(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
@@ -1239,6 +1504,12 @@ function isTypingInInput(ev: KeyboardEvent): boolean {
   const t = ev.target as HTMLElement | null;
   if (!t) return false;
   return t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT';
+}
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean, 16) || 0x38bdf8;
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
 function escapeHtml(text: string): string {

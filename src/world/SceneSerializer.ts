@@ -10,13 +10,17 @@ import {
   ColliderComponent,
   createCollider,
   createDepth,
+  createDoor,
   createInteraction,
   createLightEmitter,
   createMovement,
   createParticleEmitter,
   createSprite,
   createTransform,
+  createTriggerVolume,
   DepthComponent,
+  DoorAnimationStyle,
+  DoorComponent,
   InteractionComponent,
   LightEmitterComponent,
   MovementComponent,
@@ -24,6 +28,9 @@ import {
   ParticleEmitterPreset,
   SpriteComponent,
   TransformComponent,
+  TriggerAction,
+  TriggerMode,
+  TriggerVolumeComponent,
 } from '../entities/components';
 import { Entity } from '../entities/Entity';
 import { EntityManager } from '../entities/EntityManager';
@@ -125,6 +132,36 @@ export interface SerializedAnimation {
   fpsMap?: Record<string, number>;
 }
 
+export interface SerializedTriggerVolume {
+  triggerId: string;
+  enabled: boolean;
+  shape: 'rect' | 'circle';
+  width: number;
+  height: number;
+  radius: number;
+  offsetX: number;
+  offsetY: number;
+  mode: TriggerMode;
+  action: TriggerAction;
+  targetEntityId: number | null;
+  once: boolean;
+  cooldown: number;
+  prompt: string;
+  color: number;
+}
+
+export interface SerializedDoor {
+  doorId: string;
+  open: boolean;
+  locked: boolean;
+  closedTextureKey: string;
+  openTextureKey: string;
+  openSound: string;
+  animationStyle: DoorAnimationStyle;
+  openOffsetZ: number;
+  speed: number;
+}
+
 export interface SerializedEntity {
   id: number;
   name: string;
@@ -140,6 +177,8 @@ export interface SerializedEntity {
   collider?: SerializedCollider;
   lightEmitter?: SerializedLightEmitter;
   particleEmitter?: SerializedParticleEmitter;
+  triggerVolume?: SerializedTriggerVolume;
+  door?: SerializedDoor;
   movement?: SerializedMovement;
   interaction?: SerializedInteraction;
   animation?: SerializedAnimation;
@@ -253,6 +292,8 @@ export function serializeEntity(entity: Entity): SerializedEntity {
   const collider = entity.getComponent<ColliderComponent>('collider');
   const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
   const emitter = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
+  const trigger = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
+  const door = entity.getComponent<DoorComponent>('door');
   const move = entity.getComponent<MovementComponent>('movement');
   const interact = entity.getComponent<InteractionComponent>('interaction');
   const anim = entity.getComponent<AnimationComponent>('animation');
@@ -361,6 +402,38 @@ export function serializeEntity(entity: Entity): SerializedEntity {
           blendMode: emitter.blendMode,
         }
       : undefined,
+    triggerVolume: trigger
+      ? {
+          triggerId: trigger.triggerId,
+          enabled: trigger.enabled,
+          shape: trigger.shape,
+          width: trigger.width,
+          height: trigger.height,
+          radius: trigger.radius,
+          offsetX: trigger.offsetX,
+          offsetY: trigger.offsetY,
+          mode: trigger.mode,
+          action: trigger.action,
+          targetEntityId: trigger.targetEntityId,
+          once: trigger.once,
+          cooldown: trigger.cooldown,
+          prompt: trigger.prompt,
+          color: trigger.color,
+        }
+      : undefined,
+    door: door
+      ? {
+          doorId: door.doorId,
+          open: door.open,
+          locked: door.locked,
+          closedTextureKey: door.closedTextureKey,
+          openTextureKey: door.openTextureKey,
+          openSound: door.openSound,
+          animationStyle: door.animationStyle,
+          openOffsetZ: door.openOffsetZ,
+          speed: door.speed,
+        }
+      : undefined,
     movement: move
       ? {
           walkSpeed: move.walkSpeed,
@@ -434,6 +507,22 @@ export function hydrateEntity(
       createParticleEmitter({
         ...data.particleEmitter,
         emitterId: `${data.particleEmitter.emitterId}_${entity.id}`,
+      })
+    );
+  }
+  if (data.triggerVolume) {
+    entity.addComponent(
+      createTriggerVolume({
+        ...data.triggerVolume,
+        triggerId: `${data.triggerVolume.triggerId}_${entity.id}`,
+      })
+    );
+  }
+  if (data.door) {
+    entity.addComponent(
+      createDoor({
+        ...data.door,
+        doorId: `${data.door.doorId}_${entity.id}`,
       })
     );
   }

@@ -144,6 +144,10 @@ export class EntityManager {
         if (ent.parentId === id) {
           ent.parentId = null;
         }
+        const trig = ent.getComponent<{ type: 'triggerVolume'; targetEntityId: number | null }>('triggerVolume');
+        if (trig && trig.targetEntityId === id) {
+          trig.targetEntityId = null;
+        }
       }
       this.events?.emit('entity:destroyed', { entityId: id });
     }

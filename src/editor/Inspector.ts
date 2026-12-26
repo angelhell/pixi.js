@@ -5,16 +5,23 @@ import {
   ColliderComponent,
   createCollider,
   createDepth,
+  createDoor,
   createLightEmitter,
   createParticleEmitter,
   createSprite,
+  createTriggerVolume,
   DepthComponent,
+  DoorAnimationStyle,
+  DoorComponent,
   LightEmitterComponent,
   PARTICLE_EMITTER_PRESETS,
   ParticleEmitterComponent,
   ParticleEmitterPreset,
   SpriteComponent,
   TransformComponent,
+  TriggerAction,
+  TriggerMode,
+  TriggerVolumeComponent,
 } from '../entities/components';
 import { Entity } from '../entities/Entity';
 import { ColorGradePreset } from '../rendering/Filters/ColorGradingFilter';
@@ -71,14 +78,20 @@ export class Inspector {
     const col = entity.getComponent<ColliderComponent>('collider');
     const light = entity.getComponent<LightEmitterComponent>('lightEmitter');
     const emitter = entity.getComponent<ParticleEmitterComponent>('particleEmitter');
+    const trigger = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
+    const door = entity.getComponent<DoorComponent>('door');
     const anim = entity.getComponent<AnimationComponent>('animation');
 
     const textureKeys = this.store.services.renderer.textures.listIds();
     const isTexMissing = spr ? !this.store.services.renderer.textures.has(spr.textureKey) : false;
 
-    const candidateParents = this.store.services.entities
-      .getAll()
-      .filter((p) => p.id !== entity.id && !this.store.services.entities.isDescendantOf(p.id, entity.id));
+    const allEntities = this.store.services.entities.getAll();
+    const candidateParents = allEntities.filter(
+      (p) => p.id !== entity.id && !this.store.services.entities.isDescendantOf(p.id, entity.id)
+    );
+    const candidateTargets = allEntities
+      .filter((t) => t.id !== entity.id)
+      .sort((a, b) => Number(b.hasComponent('door')) - Number(a.hasComponent('door')) || a.name.localeCompare(b.name));
 
     this.root.innerHTML = `
       <div class="pf-panel-header">
@@ -452,6 +465,164 @@ export class Inspector {
                   </label>
                 </div>`
               : `<div class="text-[11px] text-[var(--pf-text-muted)]">No collider attached.</div>`
+          }
+        </div>
+
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Trigger Volume</span>
+            ${
+              !trigger
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="trigger">Add Trigger</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="triggerVolume">Remove</button>`
+            }
+          </div>
+          ${
+            trigger
+              ? `<div class="pf-field-row">
+                  <span class="pf-field-label">Enabled / Once</span>
+                  <div class="flex items-center gap-4 text-[11px]">
+                    <label class="flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" ${trigger.enabled ? 'checked' : ''} data-ins="trgen" /> Enabled
+                    </label>
+                    <label class="flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" ${trigger.once ? 'checked' : ''} data-ins="trgonce" /> Once
+                    </label>
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Shape / Color</span>
+                  <div class="flex items-center gap-2">
+                    <select class="pf-select flex-1" data-ins="trgshape">
+                      <option value="rect" ${trigger.shape === 'rect' ? 'selected' : ''}>Rectangle</option>
+                      <option value="circle" ${trigger.shape === 'circle' ? 'selected' : ''}>Circle</option>
+                    </select>
+                    <input type="color" class="h-6 w-9 bg-transparent border border-[var(--pf-border)] rounded cursor-pointer shrink-0" value="${numToHex(trigger.color)}" data-ins="trgcol" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">${trigger.shape === 'circle' ? 'Radius' : 'Bounds (W/H)'}</span>
+                  ${
+                    trigger.shape === 'circle'
+                      ? `<div class="flex items-center gap-2 min-w-0">
+                           <input class="flex-1 min-w-0 accent-sky-400 cursor-pointer" type="range" step="2" min="16" max="320" value="${Math.round(trigger.radius)}" data-ins="trgrad" />
+                           <span class="pf-num text-[10px] text-[var(--pf-text-dim)] w-[38px] text-right shrink-0" data-ins-val="trgrad">${Math.round(trigger.radius)}px</span>
+                         </div>`
+                      : `<div class="grid grid-cols-2 gap-1.5">
+                           <input class="pf-input" type="number" step="4" min="16" max="640" value="${Math.round(trigger.width)}" data-ins="trgw" title="Trigger Width" />
+                           <input class="pf-input" type="number" step="4" min="16" max="640" value="${Math.round(trigger.height)}" data-ins="trgh" title="Trigger Height" />
+                         </div>`
+                  }
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Offset (X/Y)</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="2" min="-320" max="320" value="${Math.round(trigger.offsetX)}" data-ins="trgoffx" title="Trigger X Offset" />
+                    <input class="pf-input" type="number" step="2" min="-320" max="320" value="${Math.round(trigger.offsetY)}" data-ins="trgoffy" title="Trigger Y Offset" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Mode</span>
+                  <select class="pf-select" data-ins="trgmode">
+                    <option value="enter" ${trigger.mode === 'enter' ? 'selected' : ''}>On Enter</option>
+                    <option value="stay" ${trigger.mode === 'stay' ? 'selected' : ''}>Pressure Plate (Stay)</option>
+                    <option value="exit" ${trigger.mode === 'exit' ? 'selected' : ''}>On Exit</option>
+                    <option value="interact" ${trigger.mode === 'interact' ? 'selected' : ''}>Interact [E]</option>
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Action</span>
+                  <select class="pf-select" data-ins="trgact">
+                    <option value="toggle_door" ${trigger.action === 'toggle_door' ? 'selected' : ''}>Toggle Door</option>
+                    <option value="open_door" ${trigger.action === 'open_door' ? 'selected' : ''}>Open Door</option>
+                    <option value="close_door" ${trigger.action === 'close_door' ? 'selected' : ''}>Close Door</option>
+                    <option value="awaken_shrine" ${trigger.action === 'awaken_shrine' ? 'selected' : ''}>Awaken Shrine</option>
+                    <option value="emit_burst" ${trigger.action === 'emit_burst' ? 'selected' : ''}>Emit Particle Burst</option>
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Target Entity</span>
+                  <select class="pf-select" data-ins="trgtarget">
+                    <option value="">None (Unlinked)</option>
+                    ${candidateTargets
+                      .map((t) => {
+                        const suffix = t.hasComponent('door')
+                          ? ' [Door]'
+                          : t.hasComponent('interaction')
+                          ? ' [Interact]'
+                          : '';
+                        return `<option value="${t.id}" ${trigger.targetEntityId === t.id ? 'selected' : ''}>${escapeHtml(t.name)}${suffix}</option>`;
+                      })
+                      .join('')}
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Prompt</span>
+                  <input class="pf-input" type="text" value="${escapeAttr(trigger.prompt)}" data-ins="trgprompt" placeholder="Activate [E]" />
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Cooldown (s)</span>
+                  <input class="pf-input" type="number" step="0.05" min="0" max="10" value="${trigger.cooldown}" data-ins="trgcool" />
+                </div>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No trigger volume attached.</div>`
+          }
+        </div>
+
+        <div class="pf-section">
+          <div class="pf-section-title">
+            <span>Interactive Door</span>
+            ${
+              !door
+                ? `<button class="pf-btn pf-btn-surface !h-[20px]" data-ins-add="door">Add Door</button>`
+                : `<button class="pf-btn !h-[20px] text-red-400" data-ins-rem="door">Remove</button>`
+            }
+          </div>
+          ${
+            door
+              ? `<div class="flex items-center gap-4 text-[11px] pb-1">
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" ${door.open ? 'checked' : ''} data-ins="dooropen" /> Open
+                  </label>
+                  <label class="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" ${door.locked ? 'checked' : ''} data-ins="doorlock" /> Locked
+                  </label>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Animation</span>
+                  <select class="pf-select" data-ins="dooranim">
+                    <option value="slide_up" ${door.animationStyle === 'slide_up' ? 'selected' : ''}>Slide Up (Lift)</option>
+                    <option value="fade" ${door.animationStyle === 'fade' ? 'selected' : ''}>Fade Out</option>
+                    <option value="swap" ${door.animationStyle === 'swap' ? 'selected' : ''}>Texture Swap</option>
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Lift Z / Speed</span>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <input class="pf-input" type="number" step="4" min="0" max="180" value="${Math.round(door.openOffsetZ)}" data-ins="doorz" title="Open Lift Height (Z)" />
+                    <input class="pf-input" type="number" step="0.5" min="0.5" max="15" value="${door.speed}" data-ins="doorspd" title="Transition Speed" />
+                  </div>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Closed Tex</span>
+                  <select class="pf-select" data-ins="doortexc">
+                    ${textureKeys
+                      .map((k) => `<option value="${escapeAttr(k)}" ${k === door.closedTextureKey ? 'selected' : ''}>${escapeHtml(k)}</option>`)
+                      .join('')}
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Open Tex</span>
+                  <select class="pf-select" data-ins="doortexo">
+                    ${textureKeys
+                      .map((k) => `<option value="${escapeAttr(k)}" ${k === door.openTextureKey ? 'selected' : ''}>${escapeHtml(k)}</option>`)
+                      .join('')}
+                  </select>
+                </div>
+                <div class="pf-field-row">
+                  <span class="pf-field-label">Sound</span>
+                  <input class="pf-input" type="text" value="${escapeAttr(door.openSound)}" data-ins="doorsnd" placeholder="shrine_activate" />
+                </div>`
+              : `<div class="text-[11px] text-[var(--pf-text-muted)]">No door component attached.</div>`
           }
         </div>
 
@@ -1192,6 +1363,173 @@ export class Inspector {
     bindVal('[data-ins="cstatic"]', 'change', (el) => commit(`Collider Static`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.isStatic = (el as HTMLInputElement).checked; }));
     bindVal('[data-ins="csensor"]', 'change', (el) => commit(`Collider Sensor`, (e) => { const c = e.getComponent<ColliderComponent>('collider'); if (c) c.isSensor = (el as HTMLInputElement).checked; }));
 
+    const bindEntityTriggerRealtime = (
+      selector: string,
+      label: string,
+      applyTrigger: (t: TriggerVolumeComponent, el: HTMLInputElement) => void,
+      readoutSelector?: string,
+      formatReadout?: (el: HTMLInputElement) => string
+    ): void => {
+      const el = this.root?.querySelector<HTMLInputElement>(selector);
+      if (!el) return;
+      const readout = readoutSelector ? this.root?.querySelector<HTMLElement>(readoutSelector) : null;
+      let startSnap: ReturnType<typeof serializeEntity> | null = null;
+      const begin = (): void => {
+        if (!startSnap) startSnap = serializeEntity(entity);
+      };
+      el.addEventListener('pointerdown', begin);
+      el.addEventListener('focus', begin);
+      el.addEventListener('input', () => {
+        begin();
+        if (readout && formatReadout) readout.textContent = formatReadout(el);
+        const t = entity.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) applyTrigger(t, el);
+      });
+      el.addEventListener('change', () => {
+        if (readout && formatReadout) readout.textContent = formatReadout(el);
+        const before = startSnap ?? serializeEntity(entity);
+        startSnap = null;
+        this.store.commitEntitySnapshotChange(entity.id, label, before, (e) => {
+          const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+          if (t) applyTrigger(t, el);
+        });
+      });
+    };
+
+    bindVal('[data-ins="trgen"]', 'change', (el) =>
+      commit('Toggle Trigger Volume', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.enabled = (el as HTMLInputElement).checked;
+      })
+    );
+    bindVal('[data-ins="trgonce"]', 'change', (el) =>
+      commit('Trigger Once', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.once = (el as HTMLInputElement).checked;
+      })
+    );
+    bindVal('[data-ins="trgshape"]', 'change', (el) =>
+      commit('Trigger Shape', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.shape = el.value as 'rect' | 'circle';
+      })
+    );
+    bindEntityTriggerRealtime('[data-ins="trgcol"]', 'Trigger Color', (t, el) => {
+      t.color = hexToNum(el.value);
+    });
+    bindEntityTriggerRealtime(
+      '[data-ins="trgrad"]',
+      'Trigger Radius',
+      (t, el) => {
+        t.radius = Math.max(16, Math.min(320, Number(el.value)));
+      },
+      '[data-ins-val="trgrad"]',
+      (el) => `${Math.round(Number(el.value))}px`
+    );
+    bindVal('[data-ins="trgw"]', 'change', (el) =>
+      commit('Trigger Width', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.width = Math.max(16, Math.min(640, Number(el.value)));
+      })
+    );
+    bindVal('[data-ins="trgh"]', 'change', (el) =>
+      commit('Trigger Height', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.height = Math.max(16, Math.min(640, Number(el.value)));
+      })
+    );
+    bindVal('[data-ins="trgoffx"]', 'change', (el) =>
+      commit('Trigger X Offset', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.offsetX = Number(el.value);
+      })
+    );
+    bindVal('[data-ins="trgoffy"]', 'change', (el) =>
+      commit('Trigger Y Offset', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.offsetY = Number(el.value);
+      })
+    );
+    bindVal('[data-ins="trgmode"]', 'change', (el) =>
+      commit('Trigger Mode', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.mode = el.value as TriggerMode;
+      })
+    );
+    bindVal('[data-ins="trgact"]', 'change', (el) =>
+      commit('Trigger Action', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.action = el.value as TriggerAction;
+      })
+    );
+    bindVal('[data-ins="trgtarget"]', 'change', (el) =>
+      commit('Trigger Target', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.targetEntityId = el.value ? Number(el.value) : null;
+      })
+    );
+    bindVal('[data-ins="trgprompt"]', 'change', (el) =>
+      commit('Trigger Prompt', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.prompt = el.value;
+      })
+    );
+    bindVal('[data-ins="trgcool"]', 'change', (el) =>
+      commit('Trigger Cooldown', (e) => {
+        const t = e.getComponent<TriggerVolumeComponent>('triggerVolume');
+        if (t) t.cooldown = Math.max(0, Number(el.value));
+      })
+    );
+
+    bindVal('[data-ins="dooropen"]', 'change', (el) =>
+      commit('Toggle Door Open', (e) => {
+        const d = e.getComponent<DoorComponent>('door');
+        if (d) d.open = (el as HTMLInputElement).checked;
+      })
+    );
+    bindVal('[data-ins="doorlock"]', 'change', (el) =>
+      commit('Toggle Door Locked', (e) => {
+        const d = e.getComponent<DoorComponent>('door');
+        if (d) d.locked = (el as HTMLInputElement).checked;
+      })
+    );
+    bindVal('[data-ins="dooranim"]', 'change', (el) =>
+      commit('Door Animation', (e) => {
+        const d = e.getComponent<DoorComponent>('door');
+        if (d) d.animationStyle = el.value as DoorAnimationStyle;
+      })
+    );
+    bindVal('[data-ins="doorz"]', 'change', (el) =>
+      commit('Door Lift Height', (e) => {
+        const d = e.getComponent<DoorComponent>('door');
+        if (d) d.openOffsetZ = Math.max(0, Number(el.value));
+      })
+    );
+    bindVal('[data-ins="doorspd"]', 'change', (el) =>
+      commit('Door Speed', (e) => {
+        const d = e.getComponent<DoorComponent>('door');
+        if (d) d.speed = Math.max(0.5, Number(el.value));
+      })
+    );
+    bindVal('[data-ins="doortexc"]', 'change', (el) =>
+      commit('Door Closed Texture', (e) => {
+        const d = e.getComponent<DoorComponent>('door');
+        if (d) d.closedTextureKey = el.value;
+      })
+    );
+    bindVal('[data-ins="doortexo"]', 'change', (el) =>
+      commit('Door Open Texture', (e) => {
+        const d = e.getComponent<DoorComponent>('door');
+        if (d) d.openTextureKey = el.value;
+      })
+    );
+    bindVal('[data-ins="doorsnd"]', 'change', (el) =>
+      commit('Door Sound', (e) => {
+        const d = e.getComponent<DoorComponent>('door');
+        if (d) d.openSound = el.value;
+      })
+    );
+
     bindVal('[data-ins="aclip"]', 'change', (el) => {
       const a = entity.getComponent<AnimationComponent>('animation');
       if (a) {
@@ -1263,6 +1601,18 @@ export class Inspector {
       });
     });
 
+    this.root.querySelector('[data-ins-add="trigger"]')?.addEventListener('click', () => {
+      commit('Add Trigger Volume', (e) => {
+        e.addComponent(createTriggerVolume({ triggerId: `ent_trg_${e.id}` }));
+      });
+    });
+
+    this.root.querySelector('[data-ins-add="door"]')?.addEventListener('click', () => {
+      commit('Add Interactive Door', (e) => {
+        e.addComponent(createDoor({ doorId: `ent_door_${e.id}` }));
+      });
+    });
+
     this.root.querySelectorAll('[data-ins-rem]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const comp = btn.getAttribute('data-ins-rem') as
@@ -1270,7 +1620,9 @@ export class Inspector {
           | 'depth'
           | 'lightEmitter'
           | 'particleEmitter'
-          | 'collider';
+          | 'collider'
+          | 'triggerVolume'
+          | 'door';
         commit(`Remove ${comp}`, (e) => e.removeComponent(comp));
       });
     });

@@ -91,6 +91,12 @@ export async function generateProceduralDemoAssets(assets: AssetManager): Promis
   assets.registerGeneratedTexture('shrine_lit', createShrineCanvas(98, 126, true), 'interactive', {
     state: 'awakened',
   });
+  assets.registerGeneratedTexture('door_closed', createDoorGateCanvas(116, 128, false), 'interactive', {
+    state: 'closed',
+  });
+  assets.registerGeneratedTexture('door_open', createDoorGateCanvas(116, 128, true), 'interactive', {
+    state: 'open',
+  });
 
   const [mossImg, cobbleImg, runicImg, waterImg] = await Promise.all([
     loadImageSafe(mossGroundUrl),
@@ -704,6 +710,83 @@ function createBrazierCanvas(w: number, h: number): HTMLCanvasElement {
   ctx.quadraticCurveTo(cx, h - 66, cx + 5, h - 46);
   ctx.closePath();
   ctx.fill();
+
+  return canvas;
+}
+
+function createDoorGateCanvas(w: number, h: number, open: boolean): HTMLCanvasElement {
+  const { canvas, ctx } = createCanvas(w, h);
+  const cx = w * 0.5;
+  const baseY = h - 8;
+
+  // Stone gate frame pillars
+  const frameGrad = ctx.createLinearGradient(0, 12, w, baseY);
+  frameGrad.addColorStop(0, '#475569');
+  frameGrad.addColorStop(0.5, '#334155');
+  frameGrad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = frameGrad;
+  ctx.fillRect(10, 16, 18, baseY - 16);
+  ctx.fillRect(w - 28, 16, 18, baseY - 16);
+  // Lintel header
+  ctx.fillRect(6, 10, w - 12, 18);
+  applyStoneGrain(ctx, 8, 10, w - 16, 20, 19);
+
+  if (open) {
+    // Faint glowing archway threshold mist when open
+    const mist = ctx.createLinearGradient(cx, 28, cx, baseY);
+    mist.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+    mist.addColorStop(0.6, 'rgba(56, 189, 248, 0.08)');
+    mist.addColorStop(1, 'rgba(14, 165, 233, 0.02)');
+    ctx.fillStyle = mist;
+    ctx.fillRect(28, 28, w - 56, baseY - 28);
+
+    // Subtle open glyph on lintel
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(cx, 19, 4, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Solid carved stone & iron gate slab
+    const slabGrad = ctx.createLinearGradient(28, 28, w - 28, baseY);
+    slabGrad.addColorStop(0, '#334155');
+    slabGrad.addColorStop(0.5, '#1e293b');
+    slabGrad.addColorStop(1, '#0f172a');
+    ctx.fillStyle = slabGrad;
+    ctx.fillRect(28, 28, w - 56, baseY - 28);
+    applyStoneGrain(ctx, 28, 28, w - 56, baseY - 28, 37);
+
+    // Iron reinforcement bars
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(28, 48, w - 56, 6);
+    ctx.fillRect(28, 86, w - 56, 6);
+    ctx.fillRect(cx - 2, 28, 4, baseY - 28);
+
+    // Center glowing rune lock emblem
+    const glow = ctx.createRadialGradient(cx, 70, 2, cx, 70, 22);
+    glow.addColorStop(0, 'rgba(56, 189, 248, 0.9)');
+    glow.addColorStop(0.5, 'rgba(56, 189, 248, 0.35)');
+    glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, 70, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, 56);
+    ctx.lineTo(cx + 10, 70);
+    ctx.lineTo(cx, 84);
+    ctx.lineTo(cx - 10, 70);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Lintel lock indicator
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(cx, 19, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   return canvas;
 }

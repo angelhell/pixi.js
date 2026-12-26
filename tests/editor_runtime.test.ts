@@ -12,15 +12,19 @@ import { LightingSystem } from '../src/effects/Lighting/LightingSystem';
 import { ParticleSystem } from '../src/effects/Particles/ParticleSystem';
 import { EntityManager } from '../src/entities/EntityManager';
 import {
+  ColliderComponent,
+  DoorComponent,
   LightEmitterComponent,
   PARTICLE_EMITTER_PRESETS,
   ParticleEmitterComponent,
   SpriteComponent,
   TransformComponent,
+  TriggerVolumeComponent,
 } from '../src/entities/components';
 import { MovementSystem } from '../src/entities/systems/MovementSystem';
 import { PhysicsSyncSystem } from '../src/entities/systems/PhysicsSyncSystem';
 import { RenderSyncSystem } from '../src/entities/systems/RenderSyncSystem';
+import { TriggerSystem } from '../src/entities/systems/TriggerSystem';
 import { InputManager } from '../src/input/InputManager';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld';
 import { HeadlessRenderBackend } from '../src/rendering/Renderer';
@@ -373,5 +377,112 @@ describe('PIXI FORGE Editor & Runtime Suite', () => {
     expect(undone.preset).toBe('embers');
     expect(undone.blendMode).toBe('add');
     expect(undone.radius).toBe(PARTICLE_EMITTER_PRESETS.embers.radius);
+  });
+
+  it('triggers doors via enter/stay volumes, flips collider sensor state, and respects locked/once flags', async () => {
+    const { store, services } = await createHeadlessStudio();
+    const hero = services.entities.findByTag('player')[0]!;
+    const heroTr = hero.getComponent<TransformComponent>('transform')!;
+    const input = new InputManager(services.engine.events);
+    const triggerSystem = new TriggerSystem(services.entities, input, services.world.coordinates, services.audio, services.particles);
+
+    const doorEnt = store.createEntityFromTemplate('door', 500, 500);
+    const door = doorEnt.getComponent<DoorComponent>('door')!;
+    const doorCol = doorEnt.getComponent<ColliderComponent>('collider')!;
+
+    const plateEnt = store.createEntityFromTemplate('trigger', 500, 620);
+    const plate = plateEnt.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+    plate.mode = 'stay';
+    plate.action = 'open_door';
+    plate.targetEntityId = doorEnt.id;
+
+    // Outside trigger -> door stays closed and solid
+    heroTr.x = 500;
+    heroTr.y = 750;
+    triggerSystem.update(0.1, true);
+    expect(door.open).toBe(false);
+    expect(doorCol.isSensor).toBe(false);
+
+    // Step onto pressure plate -> door opens and becomes pass-through sensor
+    heroTr.x = 500;
+    heroTr.y = 620;
+    const sensorChangedOpen = triggerSystem.update(0.3, true);
+    expect(door.open).toBe(true);
+    expect(doorCol.isSensor).toBe(true);
+    expect(sensorChangedOpen).toBe(true);
+
+    // Step off pressure plate -> door closes again
+    heroTr.y = 750;
+    triggerSystem.update(0.1, true);
+    expect(door.open).toBe(false);
+
+    // Advance closing animation until collider becomes solid again
+    for (let i = 0; i < 10; i++) triggerSystem.update(0.1, true);
+    expect(doorCol.isSensor).toBe(false);
+
+    // Locked door rejects enter trigger
+    door.locked = true;
+    plate.mode = 'enter';
+    plate.action = 'toggle_door';
+    plate.once = true;
+    heroTr.y = 620;
+    triggerSystem.update(0.5, true);
+    expect(door.open).toBe(false);
+    expect(plate.triggeredCount).toBe(1);
+
+    // Once prevents re-firing even after unlocking
+    door.locked = false;
+    heroTr.y = 750;
+    triggerSystem.update(0.5, true);
+    heroTr.y = 620;
+    triggerSystem.update(0.5, true);
+    expect(door.open).toBe(false);
+  });
+
+  it('remaps triggerVolume.targetEntityId across Play/Stop reloads and supports undo on trigger/door edits', async () => {
+    const { store, playController, services } = await createHeadlessStudio();
+    const initialGate = services.entities.getAll().find((e) => e.name === 'SanctumNorthGate')!;
+    const initialPlate = services.entities.getAll().find((e) => e.name === 'SanctumGatePlate')!;
+    expect(initialGate).toBeDefined();
+    expect(initialPlate).toBeDefined();
+    expect(initialPlate.getComponent<TriggerVolumeComponent>('triggerVolume')!.targetEntityId).toBe(initialGate.id);
+
+    // Play Mode reloads scene with fresh entity IDs — link must remap to the new gate entity
+    playController.play(undefined, true);
+    const playGate = services.entities.getAll().find((e) => e.name === 'SanctumNorthGate')!;
+    const playPlate = services.entities.getAll().find((e) => e.name === 'SanctumGatePlate')!;
+    const playTargetId = playPlate.getComponent<TriggerVolumeComponent>('triggerVolume')!.targetEntityId;
+    expect(playTargetId).toBe(playGate.id);
+    expect(services.entities.getEntity(playTargetId!)).toBe(playGate);
+    playController.stop();
+
+    // Stop restores Editor snapshot with remapped live IDs and omits runtime fields in JSON
+    const editorGate = services.entities.getAll().find((e) => e.name === 'SanctumNorthGate')!;
+    const editorPlate = services.entities.getAll().find((e) => e.name === 'SanctumGatePlate')!;
+    expect(editorPlate.getComponent<TriggerVolumeComponent>('triggerVolume')!.targetEntityId).toBe(editorGate.id);
+
+    const exported = store.runtimeScene.exportSnapshot(services)!;
+    const plateJson = exported.entities.find((e) => e.name === 'SanctumGatePlate')!;
+    const gateJson = exported.entities.find((e) => e.name === 'SanctumNorthGate')!;
+    expect(plateJson.triggerVolume && 'isPlayerInside' in plateJson.triggerVolume).toBe(false);
+    expect(gateJson.door && 'currentProgress' in gateJson.door).toBe(false);
+
+    // Undo restores trigger & door edits cleanly
+    store.commitEntitySnapshotChange(editorPlate.id, 'Edit Trigger Mode', plateJson, (e) => {
+      const t = e.getComponent<TriggerVolumeComponent>('triggerVolume')!;
+      t.mode = 'interact';
+      t.width = 180;
+    });
+    expect(editorPlate.getComponent<TriggerVolumeComponent>('triggerVolume')!.mode).toBe('interact');
+    store.history.undo();
+    expect(editorPlate.getComponent<TriggerVolumeComponent>('triggerVolume')!.mode).toBe('stay');
+    expect(editorPlate.getComponent<TriggerVolumeComponent>('triggerVolume')!.width).toBe(112);
+
+    store.commitEntitySnapshotChange(editorGate.id, 'Lock Gate', gateJson, (e) => {
+      e.getComponent<DoorComponent>('door')!.locked = true;
+    });
+    expect(editorGate.getComponent<DoorComponent>('door')!.locked).toBe(true);
+    store.history.undo();
+    expect(editorGate.getComponent<DoorComponent>('door')!.locked).toBe(false);
   });
 });
